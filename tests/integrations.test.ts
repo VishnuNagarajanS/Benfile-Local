@@ -298,7 +298,7 @@ describe('eCourtsIndia connector', () => {
     expect(f[0].recordId).toBe('case:TNCH010012342023');
     expect(f[0].candidate.city).toBe('Chennai');
     expect(f[1].entityRole).toBe('UNKNOWN');
-    expect(calls[0].url).toContain('/api/partner/search?party_name=');
+    expect(calls[0].url).toContain('/api/partner/search?query=');
     expect((calls[0].init.headers as Record<string, string>).authorization).toBe('Bearer t');
     expect(parseCases([{ cnr: 'X' }])[0].cnr).toBe('X');
   });
@@ -365,5 +365,22 @@ describe('LandLens client', () => {
     expect((calls[0].init.headers as Record<string, string>).authorization).toBe('Bearer llk_test');
     const body = JSON.parse(String(calls[0].init.body));
     expect(body).toEqual({ lat: 12.8, lng: 80.2, survey_number: '226', sub_division: '11C', village_name: 'Siruseri' });
+  });
+});
+
+describe('eCourtsIndia partner response shape', () => {
+  const body = { data: { results: [
+    { cnr: 'TSNA070000012022', caseType: 'OS', caseStatus: 'PENDING', registrationNumber: 'OS/1/2022', courtName: 'Junior Civil Judge Court, Bhongir', petitioners: ['Ravi Kumar'], respondents: ['Nagarajan S', 'Another Party'], filingDate: '2022-01-01' },
+    { cnr: 'TSNA070000022022', caseType: 'CC', courtName: 'Senior Civil Judge Court', petitioners: ['Lakshmi Devi'], respondents: ['State'] },
+  ] } };
+  it('reads party arrays, names the actual party, and never scores the searched name against itself', async () => {
+    const cases = parseCases(body);
+    expect(cases[0]).toMatchObject({ caseNumber: 'OS/1/2022', petitioners: ['Ravi Kumar'], respondents: ['Nagarajan S', 'Another Party'], title: 'Ravi Kumar vs Nagarajan S' });
+    const fetchImpl = (async () => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })) as unknown as typeof fetch;
+    const findings = await eCourtsConnector({ apiToken: 't', fetchImpl }).searchLegalRecords!({ ...subject, fullName: 'Vishnu Nagarajan S' }, ctx);
+    const unrelated = findings.find((f) => f.recordId === 'case:TSNA070000022022')!;
+    expect(unrelated.excerpt).toContain('no listed party clearly matches');
+    expect(unrelated.excerpt).not.toContain('A party named Vishnu Nagarajan S');
+    expect(unrelated.candidate.name).toBe('Lakshmi Devi');
   });
 });

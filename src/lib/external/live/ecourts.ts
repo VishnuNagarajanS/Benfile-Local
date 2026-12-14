@@ -22,7 +22,7 @@ export interface ECourtsOptions {
   apiToken: string;
   fetchImpl?: typeof fetch;
   baseUrl?: string;
-  /** Query parameter carrying the litigant name. Default "party_name". */
+  /** Query parameter carrying the litigant name. Default "query" (confirmed against the live API 2026-12-14: "party_name" is ignored and returns every case). */
   searchParam?: string;
 }
 
@@ -34,6 +34,9 @@ export interface CourtCase {
   title: string;
   petitioner: string | null;
   respondent: string | null;
+  /** Every listed party (eCourtsIndia returns arrays: petitioners[], respondents[]). */
+  petitioners: string[];
+  respondents: string[];
   court: string | null;
   caseType: string | null;
   status: string | null;
@@ -47,16 +50,25 @@ export interface CourtCase {
 export function parseCases(payload: unknown): CourtCase[] {
   const root = asRecord(payload);
   const list = [root.results, root.data, root.cases, asRecord(root.data).results, asRecord(root.data).cases, payload].map(asArray).find((a) => a.length) ?? [];
+  const names = (c: Record<string, unknown>, arrayKey: string, ...single: string[]) => {
+    const arr = asArray(c[arrayKey]).map((v) => (typeof v === 'string' ? v.trim() : null)).filter((v): v is string => !!v);
+    const one = pick(c, ...single);
+    return arr.length ? arr : one ? [one] : [];
+  };
   return list.map(asRecord).map((c) => {
-    const petitioner = pick(c, 'petitioner', 'petitioner_name', 'petitionerName', 'plaintiff', 'applicant');
-    const respondent = pick(c, 'respondent', 'respondent_name', 'respondentName', 'defendant');
-    const caseNumber = pick(c, 'case_number', 'caseNumber', 'case_no', 'reg_no', 'registration_number');
+    const petitioners = names(c, 'petitioners', 'petitioner', 'petitioner_name', 'petitionerName', 'plaintiff', 'applicant');
+    const respondents = names(c, 'respondents', 'respondent', 'respondent_name', 'respondentName', 'defendant');
+    const petitioner = petitioners[0] ?? null;
+    const respondent = respondents[0] ?? null;
+    const caseNumber = pick(c, 'case_number', 'caseNumber', 'case_no', 'reg_no', 'registration_number', 'registrationNumber', 'filingNumber');
     return {
       cnr: pick(c, 'cnr', 'cnr_number', 'cnrNumber'),
       caseNumber,
       title: pick(c, 'title', 'case_title', 'caseTitle') ?? (petitioner && respondent ? `${petitioner} vs ${respondent}` : (caseNumber ?? 'Court record')),
       petitioner,
       respondent,
+      petitioners,
+      respondents,
       court: pick(c, 'court', 'court_name', 'courtName', 'establishment'),
       caseType: pick(c, 'case_type', 'caseType', 'type'),
       status: pick(c, 'status', 'case_status', 'caseStatus', 'stage'),
@@ -70,9 +82,11 @@ export function parseCases(payload: unknown): CourtCase[] {
 }
 
 function roleFor(name: string, c: CourtCase): { role: EntityRole; matchedName: string | null } {
-  const strong = (v: string | null) => !!v && compareNames(name, v).status !== 'MISMATCH';
-  if (strong(c.petitioner)) return { role: 'PETITIONER', matchedName: c.petitioner };
-  if (strong(c.respondent)) return { role: 'RESPONDENT', matchedName: c.respondent };
+  const strong = (v: string) => compareNames(name, v).status !== 'MISMATCH';
+  const p = c.petitioners.find(strong);
+  if (p) return { role: 'PETITIONER', matchedName: p };
+  const r = c.respondents.find(strong);
+  if (r) return { role: 'RESPONDENT', matchedName: r };
   return { role: 'UNKNOWN', matchedName: null };
 }
 
@@ -93,7 +107,7 @@ export function eCourtsConnector(o: ECourtsOptions): ExternalConnector {
       const res = await httpRequest(`${base}/api/partner/search`, {
         provider: 'ecourts',
         headers: { authorization: `Bearer ${o.apiToken}` },
-        query: { [o.searchParam ?? 'party_name']: name, limit: Math.min(ctx.maxResults, 50), page: 1 },
+        query: { [o.searchParam ?? 'query']: name, limit: Math.min(ctx.maxResults, 50), page: 1 },
         fetchImpl: o.fetchImpl,
       });
       return parseCases(res.data).map((c) => {
@@ -103,12 +117,13 @@ export function eCourtsConnector(o: ECourtsOptions): ExternalConnector {
           recordId: `case:${id}`,
           resultType: 'LEGAL_RECORD' as const,
           title: `${c.caseNumber ?? c.cnr ?? 'Case'} - ${c.title}`,
-          excerpt: `${c.caseType ?? 'Court matter'} before ${c.court ?? 'an Indian court'}${c.status ? `, status ${c.status}` : ''}. A party named ${matchedName ?? name} appears as ${role.toLowerCase()}. Presence of a name in litigation is not evidence of wrongdoing; identity must be confirmed before this attaches to the profile.`,
+          excerpt: `${c.caseType ?? 'Court matter'} before ${c.court ?? 'an Indian court'}${c.status ? `, status ${c.status}` : ''}. ${matchedName ? `A party named ${matchedName} appears as ${role.toLowerCase()}.` : `Returned by the court search for "${name}", but no listed party clearly matches${c.petitioners.length || c.respondents.length ? ` (parties: ${[...c.petitioners, ...c.respondents].slice(0, 4).join('; ')})` : ' (party names not provided)'}.`} Presence of a name in litigation is not evidence of wrongdoing; identity must be confirmed before this attaches to the profile.`,
           url: c.url,
           publishedAt: c.filingDate,
           sourceName: 'eCourtsIndia partner API',
-          candidate: { name: matchedName ?? name, city: c.district },
-          data: { cnr: c.cnr, caseNumber: c.caseNumber, court: c.court, caseType: c.caseType, petitioner: c.petitioner, respondent: c.respondent, filingDate: c.filingDate, status: c.status, nextHearing: c.nextHearing, lastOrderDate: c.lastOrderDate, orderLink: c.url },
+          // Score against the party actually named on the case, never the searched name itself.
+          candidate: { name: matchedName ?? c.petitioner ?? c.respondent ?? '(party not named)', city: c.district },
+          data: { cnr: c.cnr, caseNumber: c.caseNumber, court: c.court, caseType: c.caseType, petitioner: c.petitioner, respondent: c.respondent, petitioners: c.petitioners.slice(0, 10), respondents: c.respondents.slice(0, 10), filingDate: c.filingDate, status: c.status, nextHearing: c.nextHearing, lastOrderDate: c.lastOrderDate, orderLink: c.url },
           entityRole: role,
           category: 'LEGAL',
         };

@@ -89,3 +89,19 @@ export function mergeSubjectDetails(subject: SubjectIdentity, details: ProspectD
     websites: [...new Set([...(subject.websites ?? []), ...(details.profiles ?? [])])],
   };
 }
+
+/**
+ * A verification run built from single checks (e.g. an e-mail OTP) may carry no name, DOB or employer.
+ * The prospect record and consent details fill whatever the run leaves empty; the run's values win.
+ */
+export function fillFromProspect(run: SubjectIdentity, prospect: SubjectIdentity): SubjectIdentity {
+  return {
+    ...run,
+    fullName: run.fullName ?? prospect.fullName,
+    dob: run.dob ?? prospect.dob,
+    occupation: run.occupation ?? prospect.occupation,
+    employers: [...new Set([...run.employers, ...prospect.employers])],
+    cities: [...new Set([...run.cities, ...prospect.cities])],
+    websites: [...new Set([...(run.websites ?? []), ...(prospect.websites ?? [])])],
+  };
+}

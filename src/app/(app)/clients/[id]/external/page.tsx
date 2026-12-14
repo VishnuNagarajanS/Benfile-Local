@@ -53,7 +53,7 @@ export default async function ExternalPage({ params, searchParams }: { params: P
           ) : (
             <p className="mb-3 text-xs text-amber-300">Record consent (Notes & Cases tab) before searching. BENFILE is not a covert people-search tool.</p>
           )}
-          {canSearch && consent ? <ExternalSearchForm clientId={id} hasRun={!!c360.run} prefill={detailsFromConsents(c360.consents)} connectors={connectors.map((c) => ({ key: c.key, name: c.name, mode: c.mode, tier: c.tier, requires: c.requiresConsentFor, authorised: c.requiresConsentFor.every((s) => consent.sources_authorized.includes(s) || consent.sources_authorized.includes('ALL')) }))} /> : null}
+          {canSearch && consent ? <ExternalSearchForm clientId={id} hasRun={!!c360.run && consent.purpose_code !== 'PRELIMINARY_SCREENING'} prefill={detailsFromConsents(c360.consents)} connectors={connectors.map((c) => ({ key: c.key, name: c.name, mode: c.mode, tier: c.tier, requires: c.requiresConsentFor, authorised: c.requiresConsentFor.every((s) => consent.sources_authorized.includes(s) || consent.sources_authorized.includes('ALL')) }))} /> : null}
         </Panel>
         <Panel title="Continuous refresh">
           {refresh ? (
@@ -165,8 +165,8 @@ export default async function ExternalPage({ params, searchParams }: { params: P
                 <span className="text-ink-100">{s.purpose}</span>
                 <span className="mono">{(s.connectors as string[]).join(', ')}</span>
                 <span>{(s.summary as { total?: number }).total ?? 0} findings</span>
-                {((s.summary as { skipped?: Array<{ key: string; reason: string }> }).skipped ?? []).map((k) => (
-                  <span key={k.key} className="text-amber-300">
+                {((s.summary as { skipped?: Array<{ key: string; reason: string }> }).skipped ?? []).map((k, i) => (
+                  <span key={`${k.key}-${i}`} className="text-amber-300">
                     skipped {k.key}: {k.reason}
                   </span>
                 ))}

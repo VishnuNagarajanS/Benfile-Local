@@ -37,3 +37,14 @@ describe('prospect subject (Part A, no verification run)', () => {
     expect(m.websites).toEqual(['https://x.example/p']);
   });
 });
+
+describe('fillFromProspect', () => {
+  it('fills a nameless run subject from the prospect, keeping run values', async () => {
+    const { fillFromProspect } = await import('@/lib/external/prospect-subject');
+    const run = { ...subjectFromProspect({ display_name: '' }), emailHashes: ['h1'], cities: ['Chennai'] };
+    const prospect = subjectFromProspect({ display_name: 'Vishnu S', city: 'Coimbatore' }, { employer: 'GHL India Ventures', dob: '2003-10-15' });
+    const s = fillFromProspect(run, prospect);
+    expect(s).toMatchObject({ fullName: 'Vishnu S', dob: '2003-10-15', employers: ['GHL India Ventures'], emailHashes: ['h1'] });
+    expect(s.cities).toEqual(['Chennai', 'Coimbatore']);
+  });
+});
