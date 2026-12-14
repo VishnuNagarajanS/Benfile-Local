@@ -6,7 +6,7 @@ Client financial intelligence platform (India). Next.js 15 + Supabase (project `
 - `npm run typecheck && npm test && npm run build` before every commit. Tests use fake fetch only - never the network.
 - No global git identity on this machine: pass the committer with `-c user.name=... -c user.email=...` (GitHub noreply address).
 - Netlify is **not** git-linked. Deploy with `netlify deploy --build --prod --message "..."` from the project folder.
-- Schema changes: write `supabase/migrations/000N_*.sql` **and** apply the same SQL with the Supabase MCP `apply_migration`. Applied so far: 0001-0009. **0010 (machine ingest + provider_sessions) is written but NOT yet applied** - apply it before using webhook ingest or portal provider flows.
+- Schema changes: write `supabase/migrations/000N_*.sql` **and** apply the same SQL with the Supabase MCP `apply_migration`. Applied so far: 0001-0009. **0010 (machine ingest + provider_sessions)**: applied 2026-12-14 to the local dev project `benfile-dev` (`lqkzptjmbrnoioagtbvz`, used by .env.local); NOT yet applied to production `fxashuozglfcevdivtud`.
 - The desktop app copies any `@file` PDF into `public/`; remove it before committing (public/ is served).
 - After a deploy, a browser that still has the old build shows "Application error: a client-side exception"; a reload fixes it.
 

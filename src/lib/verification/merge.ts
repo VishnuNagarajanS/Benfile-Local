@@ -36,12 +36,29 @@ export function mergeComposite(base: unknown, fragment: unknown): unknown {
 }
 
 /** Wrap merged data as a composite payload the india-kyc-composite adapter detects. */
+/**
+ * A run built from single-provider checks is COMPLETED only once it holds a verified name and an identity
+ * document (PAN / Aadhaar / passport). An e-mail OTP or a penny drop on its own is PARTIAL, so it never
+ * marks the client VERIFIED.
+ */
+export function compositeStatus(data: CompositeFragment): 'COMPLETED' | 'PARTIAL' {
+  const d = data as Obj;
+  const personal = (d.personal ?? {}) as Obj;
+  const docs = (d.documents ?? {}) as Obj;
+  const hasName = typeof personal.full_name === 'string' && personal.full_name.trim() !== '';
+  const hasId = ['pan', 'aadhaar', 'passport'].some((k) => {
+    const doc = docs[k] as Obj | undefined;
+    return !!doc && (!!doc.number || !!doc.masked_number);
+  });
+  return hasName && hasId ? 'COMPLETED' : 'PARTIAL';
+}
+
 export function buildCompositePayload(data: CompositeFragment, o: { verificationId: string; providerName: string; now: Date; reference: string }): Obj {
   const ts = o.now.toISOString();
   return {
     verification_id: o.verificationId,
     reference_id: o.reference,
-    status: 'COMPLETED',
+    status: compositeStatus(data),
     created_at: ts,
     completed_at: ts,
     provider: { name: o.providerName },

@@ -56,9 +56,13 @@ export async function ingestVerification(db: Db, input: IngestInput): Promise<In
   const scoring = await loadActiveScoring(db);
   const assessment = assessProfile(profile, { scoring });
 
-  const displayName = profile.person.fullName.value ?? profile.identityDocuments.find((d) => d.nameOnDocument)?.nameOnDocument ?? `Client ${profile.verification.referenceId ?? profile.verification.verificationId}`;
+  // An existing client (e.g. a prospect) keeps its name, city and occupation when this run does not carry them.
+  const prior = input.clientId
+    ? (await db.from('clients').select('display_name,city,occupation').eq('id', input.clientId).maybeSingle()).data as { display_name: string | null; city: string | null; occupation: string | null } | null
+    : null;
+  const displayName = profile.person.fullName.value ?? profile.identityDocuments.find((d) => d.nameOnDocument)?.nameOnDocument ?? prior?.display_name ?? `Client ${profile.verification.referenceId ?? profile.verification.verificationId}`;
   const current = profile.employment.records.find((r) => r.status === 'CURRENT');
-  const city = profile.addresses[0]?.city ?? null;
+  const city = profile.addresses[0]?.city ?? prior?.city ?? null;
 
   /* ---- client (create or reuse) ---- */
   let clientId = input.clientId ?? null;
@@ -343,7 +347,7 @@ export async function ingestVerification(db: Db, input: IngestInput): Promise<In
       risk_level: assessment.overall.riskLevel,
       credit_band: profile.credit?.band ?? 'NOT_AVAILABLE',
       employment_status: current ? 'CURRENT' : profile.employment.records.length ? 'EXITED' : 'UNKNOWN',
-      occupation: profile.person.occupation.value,
+      occupation: profile.person.occupation.value ?? prior?.occupation ?? null,
       city,
       completeness: assessment.overall.completeness,
       freshness: assessment.overall.freshness,

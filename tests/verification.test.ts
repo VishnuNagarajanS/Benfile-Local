@@ -296,3 +296,14 @@ describe('MSG91 verify', () => {
     expect(await verifyWidgetToken({ MSG91_AUTHKEY: 'k' }, jwt, bad.fetchImpl)).toMatchObject({ ok: false });
   });
 });
+
+describe('run status from single checks', () => {
+  it('an e-mail OTP or penny drop alone is PARTIAL; name + identity document is COMPLETED', async () => {
+    const { compositeStatus } = await import('@/lib/verification/merge');
+    expect(compositeStatus({ emails: [{ email: 'a@b.com', verified: true }] })).toBe('PARTIAL');
+    expect(compositeStatus({ personal: { full_name: 'A Kumar' } })).toBe('PARTIAL');
+    expect(compositeStatus({ personal: { full_name: 'A Kumar' }, documents: { aadhaar: { masked_number: 'XXXX-XXXX-1234' } } })).toBe('COMPLETED');
+    const raw = buildCompositePayload({ emails: [{ email: 'a@b.com', verified: true }] }, { verificationId: 'bf-2', providerName: 'MSG91', now: NOW, reference: 'bf-2' });
+    expect(indiaKycCompositeAdapter.normalize(raw).profile.verification.status).toBe('PARTIAL');
+  });
+});
