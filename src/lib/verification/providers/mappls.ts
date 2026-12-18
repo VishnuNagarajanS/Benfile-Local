@@ -66,6 +66,7 @@ export const mapplsProvider: VerificationProvider = {
   name: 'Mappls',
   catalogIds: ['1.9'],
   envVars: ['MAPPLS_CLIENT_ID', 'MAPPLS_CLIENT_SECRET'],
+  altEnvVars: ['MAPPLS_REST_KEY'],
   checks: ['ADDRESS'],
   requires: () => ['address'],
   async run(check: CheckKey, inputs: VerificationInputs, ctx) {

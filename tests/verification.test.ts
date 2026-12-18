@@ -183,6 +183,20 @@ describe('Mappls', () => {
     expect(calls[1].url).toContain('access_token=tok');
     expect((f.addresses as any[])[0]).toMatchObject({ geo_validated: true, geo_validation_level: 'houseNumber' });
   });
+
+  it('is live with only the static REST key and sends it without an OAuth call', async () => {
+    const env = { MAPPLS_REST_KEY: 'static-key' };
+    expect(providerFor('ADDRESS', env)?.key).toBe('mappls');
+    expect(integrationStatus(INTEGRATION_CATALOG.find((e) => e.id === '1.9')!, env)).toBe('LIVE');
+    expect(providerFor('ADDRESS', {})).toBeNull();
+    const { fetchImpl, calls } = fakeFetch(() => ({ body: { validationData: { validationSummary: { validationLevel: 'street', isAddressComplete: false } } } }));
+    const input = { ...EMPTY, address: { line: '12 Street', city: 'Chennai', state: 'Tamil Nadu', pincode: '600001' } };
+    const f = await mapplsProvider.run('ADDRESS', input, ctx(env, fetchImpl));
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).not.toContain('oauth/token');
+    expect(calls[0].url).toContain('access_token=static-key');
+    expect((f.addresses as any[])[0]).toMatchObject({ geo_validated: false, geo_validation_level: 'street' });
+  });
 });
 
 describe('DigiLocker', () => {
