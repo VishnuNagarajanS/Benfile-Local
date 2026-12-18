@@ -564,15 +564,15 @@ export async function refreshGuidelineValue(form: FormData): Promise<ActionResul
     const lat = project.lat === null ? null : Number(project.lat);
     const lng = project.lng === null ? null : Number(project.lng);
     const r = await fetchGuidelineValue(ll, { lat, lng, surveyNumber, subDivision: subDivision ?? null, villageName: project.locality ?? project.city, districtName: project.district });
-    await audit(db, { action: 'project.guideline_value.fetch', entityTable: 'projects', entityId: projectId, details: { provider: 'landlens', requestId: r.requestId, perSqft: r.perSqft, reportedUnit: r.reportedUnit, reportedValue: r.reportedValue, classification: r.classification, village: r.village, sro: r.sro } });
-    if (r.perSqft === null) throw new Error(`LandLens returned no rate for this parcel${r.requestId ? ` (request ${r.requestId})` : ''}. Check the survey number / coordinates or enter the value manually.`);
+    await audit(db, { action: 'project.guideline_value.fetch', entityTable: 'projects', entityId: projectId, details: { provider: 'landlens', requestId: r.requestId, perSqft: r.perSqft, reportedUnit: r.reportedUnit, reportedValue: r.reportedValue, classification: r.classification, village: r.village, sro: r.sro, street: r.street, effectiveFrom: r.effectiveFrom, matchType: r.matchType, distanceM: r.distanceM } });
+    if (r.perSqft === null) throw new Error(`LandLens returned no rate for this parcel${r.message ? `: ${r.message}` : ''}${r.requestId ? ` (request ${r.requestId})` : ''}. Check the survey number, village and coordinates, or enter the value manually.`);
     const today = new Date().toISOString().slice(0, 10);
-    const comparables = [...((project.comparables as Array<Record<string, unknown>> | null) ?? []).filter((c) => c.source !== 'LandLens guideline_value'), { project: `Guideline value${r.village ? ` - ${r.village}` : ''}${r.classification ? ` (${r.classification})` : ''}`, price_per_sqft: r.perSqft, date: r.effectiveFrom ?? today, source: 'LandLens guideline_value' }];
+    const comparables = [...((project.comparables as Array<Record<string, unknown>> | null) ?? []).filter((c) => c.source !== 'LandLens guideline_value'), { project: `Guideline value${r.street ? ` - ${r.street}` : ''}${r.village ? `, ${r.village}` : ''}${r.sro ? ` (SRO ${r.sro})` : ''}${r.classification ? ` - ${r.classification}` : ''}`, price_per_sqft: r.perSqft, date: r.effectiveFrom ?? today, source: 'LandLens guideline_value', sro: r.sro, village: r.village, street: r.street, match_type: r.matchType, distance_m: r.distanceM }];
     const { error } = await db.from('projects').update({ guideline_value_per_sqft: r.perSqft, comparables, updated_at: new Date().toISOString() }).eq('id', projectId);
     if (error) throw new Error(error.message);
     revalidatePath(`/inventory/${projectId}`);
     revalidatePath('/inventory');
-    return `Guideline value updated to INR ${Math.round(r.perSqft).toLocaleString('en-IN')} / sq ft${r.reportedUnit && r.reportedUnit !== 'sqft' ? ` (provider reported per ${r.reportedUnit})` : ''}.`;
+    return `Guideline value updated to INR ${r.perSqft.toLocaleString('en-IN')} / sq ft${r.street ? ` - ${r.street}` : ''}${r.village ? `, ${r.village}` : ''}${r.sro ? `, SRO ${r.sro}` : ''}${r.effectiveFrom ? `, revision ${r.effectiveFrom}` : ''}${r.matchType === 'nearest_street_rate' && r.distanceM !== null ? ` (nearest street rate, ${r.distanceM} m away)` : ''}${r.reportedUnit && r.reportedUnit !== 'sqft' ? ` (provider reported per ${r.reportedUnit})` : ''}.`;
   });
 }
 
@@ -635,5 +635,67 @@ export async function checkLayoutApproval(form: FormData): Promise<ActionResult>
     revalidatePath(`/inventory/${projectId}`);
     revalidatePath('/inventory');
     return r.approved === false ? 'LandLens record says NOT approved - APPROVAL marked as a potential issue.' : 'Approval record found - APPROVAL set to pending review.';
+  });
+}
+
+/* ---------------- Projects: create ---------------- */
+const PROJECT_TYPES = ['PLOTTED_LAYOUT', 'RESIDENTIAL', 'COMMERCIAL', 'LAND_PARCEL', 'FARM'] as const;
+
+/** Upper-case code from the project name plus a short random suffix, e.g. "GREEN-MEADOWS-4F2A". */
+export async function projectCode(name: string, suffix = crypto.randomUUID().slice(0, 4)): Promise<string> {
+  const base = name.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'PROJECT';
+  return `${base}-${suffix.toUpperCase()}`;
+}
+
+/** Survey numbers typed as "112/1, 112/2; 113/1A" (comma, semicolon or new line separated). */
+function surveyList(v: FormDataEntryValue | null): string[] {
+  return [...new Set(String(v ?? '').split(/[,;\n]+/).map((s) => s.trim().replace(/\s+/g, '')).filter(Boolean))].slice(0, 50);
+}
+
+/**
+ * Add a project to the inventory. Only what the analyst knows is stored; LandLens fills the guideline
+ * value, approval and road width later from the project page (they need state, district, village,
+ * survey number and, for road width, coordinates).
+ */
+export async function createProject(form: FormData): Promise<ActionResult> {
+  return wrap(async () => {
+    const { db, staff } = await guard('clients:write');
+    const name = z.string().trim().min(2, 'Project name is required').max(120).parse(form.get('name'));
+    const city = z.string().trim().min(2, 'City / town is required').max(80).parse(form.get('city'));
+    const lat = optNum(form.get('lat'));
+    const lng = optNum(form.get('lng'));
+    if ((lat === null) !== (lng === null)) throw new Error('Enter both latitude and longitude, or neither.');
+    if (lat !== null && (!Number.isFinite(lat) || lat < 6 || lat > 37)) throw new Error('Latitude must be a number between 6 and 37 (India).');
+    if (lng !== null && (!Number.isFinite(lng) || lng < 68 || lng > 98)) throw new Error('Longitude must be a number between 68 and 98 (India).');
+    const nonNegative = (k: string) => {
+      const n = optNum(form.get(k));
+      if (n !== null && (!Number.isFinite(n) || n < 0)) throw new Error(`${k} must be a positive number.`);
+      return n;
+    };
+    const typedCode = optStr(form.get('code'))?.trim().toUpperCase() ?? null;
+    const row = {
+      code: typedCode ?? (await projectCode(name)),
+      name,
+      project_type: z.enum(PROJECT_TYPES).parse(form.get('projectType') ?? 'PLOTTED_LAYOUT'),
+      city,
+      district: optStr(form.get('district'))?.trim() || null,
+      state: optStr(form.get('state'))?.trim() || 'Tamil Nadu',
+      locality: optStr(form.get('locality'))?.trim() || null,
+      survey_numbers: surveyList(form.get('surveyNumbers')),
+      lat,
+      lng,
+      total_area_acres: nonNegative('totalAreaAcres'),
+      plots_total: nonNegative('plotsTotal'),
+      price_per_sqft: nonNegative('pricePerSqft'),
+      approval_authority: optStr(form.get('approvalAuthority'))?.trim() || null,
+      approval_number: optStr(form.get('approvalNumber'))?.trim() || null,
+      approval_status: optStr(form.get('approvalStatus')) ? z.enum(['APPROVED', 'PENDING', 'NOT_APPLICABLE']).parse(form.get('approvalStatus')) : null,
+      rera_number: optStr(form.get('reraNumber'))?.trim() || null,
+    };
+    const { data, error } = await db.from('projects').insert(row).select('id,code').single();
+    if (error) throw new Error(error.code === '23505' ? `Project code ${row.code} is already used - pick another code.` : error.message);
+    await audit(db, { action: 'project.create', entityTable: 'projects', entityId: data.id, details: { code: data.code, name, city, district: row.district, state: row.state, surveyNumbers: row.survey_numbers.length, coordinates: lat !== null, createdBy: staff.userId } });
+    revalidatePath('/inventory');
+    return `Project ${name} added (${data.code}). Open it to fetch the guideline value, approval and road width from LandLens.`;
   });
 }

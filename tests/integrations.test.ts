@@ -11,7 +11,8 @@ import { candidateFromText } from '@/lib/external/live/text-candidate';
 import { complyAdvantageConnector, parseHits } from '@/lib/external/live/complyadvantage';
 import { eCourtsConnector, parseCases } from '@/lib/external/live/ecourts';
 import { attestrConnector, isoDate, parseAutocomplete } from '@/lib/external/live/attestr';
-import { extractPerSqft, fetchGuidelineValue } from '@/lib/integrations/landlens';
+import { extractPerSqft, fetchGuidelineValue, nearestGuideline } from '@/lib/integrations/landlens';
+import { projectCode } from '@/lib/actions-wealth';
 import { openSanctionsConnector, parseMatches } from '@/lib/external/live/opensanctions';
 import { dilisenseConnector, dilisenseDob, parseMediaExposures, parseRecords } from '@/lib/external/live/dilisense';
 import { PRICING, pricingFor } from '@/lib/integrations/pricing';
@@ -414,6 +415,28 @@ describe('LandLens client', () => {
     expect((calls[0].init.headers as Record<string, string>).authorization).toBe('Bearer llk_test');
     const body = JSON.parse(String(calls[0].init.body));
     expect(body).toEqual({ lat: 12.8, lng: 80.2, survey_number: '226', sub_division: '11C', village_name: 'Siruseri' });
+  });
+  it('reads the nearest street from a street-register response, with village, SRO and revision date', async () => {
+    const street = (name: string, distance: number, rate: number) => ({ street_name: name, locality: 'Periamet', category_name: 'Residential Class II Type - I', sro_name: 'Periamet', village_name: 'Vepery', distance_m: distance, effective_date: '2024-07-01', rate_per_sqft: rate, rate_per_sq_metre: Math.round(rate * 10.7639), rate_per_acre: rate * 43560 });
+    const data = { found: true, match_type: 'nearest_street_rate', guideline: [street('Karpura Mudali Street', 21, 6000.15), street('Sydenhams Road', 2, 13000.4)], revision_date: '2024-07-01' };
+    expect(nearestGuideline(data)?.street_name).toBe('Sydenhams Road');
+    const { fetchImpl } = fakeFetch(() => ({ body: { ok: true, data, request_id: 'req_2' } }));
+    const r = await fetchGuidelineValue({ apiKey: 'k', fetchImpl }, { lat: 13.08, lng: 80.27 });
+    expect(r).toMatchObject({ perSqft: 13000.4, street: 'Sydenhams Road', village: 'Vepery', sro: 'Periamet', effectiveFrom: '2024-07-01', classification: 'Residential Class II Type - I', matchType: 'nearest_street_rate', distanceM: 2 });
+  });
+  it('gives no rate and passes the reason on when LandLens has none', async () => {
+    const { fetchImpl } = fakeFetch(() => ({ body: { ok: true, data: { found: false, message: 'Guideline value not available for this property' } } }));
+    const r = await fetchGuidelineValue({ apiKey: 'k', fetchImpl }, { lat: 11.01, lng: 76.95 });
+    expect(r.perSqft).toBeNull();
+    expect(r.message).toMatch(/not available/);
+    expect(nearestGuideline({})).toBeNull();
+  });
+});
+
+describe('project code', () => {
+  it('builds an upper-case code from the name with a suffix', async () => {
+    expect(await projectCode('Green Meadows, Phase 1', 'ab12')).toBe('GREEN-MEADOWS-PHASE-1-AB12');
+    expect(await projectCode('!!!', 'zz99')).toBe('PROJECT-ZZ99');
   });
 });
 

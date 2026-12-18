@@ -6,7 +6,7 @@
  * and a common envelope { ok, status, data, credits_charged, balance_after, request_id }.
  * Rate limit per credential: 60 / minute, 3 000 / day.
  */
-import { asNumber, asRecord, asString, httpRequest, setRateLimit } from './http';
+import { asArray, asNumber, asRecord, asString, httpRequest, setRateLimit } from './http';
 
 const BASE_URL = 'https://verified.realestate';
 setRateLimit('landlens', 50);
@@ -60,6 +60,14 @@ export interface GuidelineValue {
   village: string | null;
   sro: string | null;
   effectiveFrom: string | null;
+  /** Street the rate is published for, when the provider reads a street register. */
+  street: string | null;
+  locality: string | null;
+  /** How the rate was matched, e.g. "nearest_street_rate", and how far that street is from the point. */
+  matchType: string | null;
+  distanceM: number | null;
+  /** Provider's explanation when no rate is available. */
+  message: string | null;
   raw: Record<string, unknown>;
   requestId: string | null;
 }
@@ -98,17 +106,33 @@ export function extractPerSqft(data: Record<string, unknown>): { perSqft: number
   return { perSqft: null, unit, value };
 }
 
+/** The `guideline` entry closest to the point (smallest distance_m), or null when the response has none. */
+export function nearestGuideline(data: Record<string, unknown>): Record<string, unknown> | null {
+  const entries = asArray(data.guideline).map(asRecord).filter((e) => Object.keys(e).length);
+  if (!entries.length) return null;
+  const d = (e: Record<string, unknown>) => asNumber(e.distance_m) ?? Number.POSITIVE_INFINITY;
+  return entries.reduce((best, e) => (d(e) < d(best) ? e : best));
+}
+
 export async function fetchGuidelineValue(o: LandLensOptions, input: GuidelineInput): Promise<GuidelineValue> {
   const r = await callTool(o, 'guideline_value', { lat: input.lat, lng: input.lng, survey_number: input.surveyNumber, sub_division: input.subDivision, village_name: input.villageName, district_name: input.districtName, road_name: input.roadName, rural_urban: input.ruralUrban });
-  const ex = extractPerSqft(r.data);
+  // Street-register responses list rates as `guideline: [...]`, nearest first; the nearest street's entry is the rate.
+  const top = nearestGuideline(r.data);
+  const at = top ?? r.data;
+  const ex = extractPerSqft(at);
   return {
-    perSqft: ex.perSqft,
+    perSqft: r.data.found === false ? null : ex.perSqft,
     reportedUnit: ex.unit,
     reportedValue: ex.value,
-    classification: asString(r.data.igr_classification ?? r.data.classification),
-    village: asString(r.data.village ?? r.data.village_name),
-    sro: asString(r.data.sro),
-    effectiveFrom: asString(r.data.effective_from ?? r.data.effectiveFrom ?? r.data.as_of),
+    classification: asString(at.category_name ?? at.igr_classification ?? at.classification ?? r.data.igr_classification ?? r.data.classification),
+    village: asString(at.village_name ?? at.village ?? r.data.village ?? r.data.village_name),
+    sro: asString(at.sro_name ?? at.sro ?? r.data.sro),
+    effectiveFrom: asString(at.effective_date ?? r.data.revision_date ?? r.data.effective_from ?? r.data.effectiveFrom ?? r.data.as_of),
+    street: asString(at.street_name),
+    locality: asString(at.locality),
+    matchType: asString(r.data.match_type),
+    distanceM: asNumber(at.distance_m),
+    message: asString(r.data.message ?? r.data.error),
     raw: r.data,
     requestId: r.requestId,
   };
