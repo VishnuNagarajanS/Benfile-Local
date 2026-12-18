@@ -51,7 +51,7 @@ verification run** merged over the latest payload (india-kyc-composite shape). N
 | Client portal → Verify online | Setu Aadhaar eKYC | 1.3 | `SETU_*` + `SETU_EKYC_PRODUCT_INSTANCE_ID` | docs.setu.co; GET response fields not published - parser is tolerant |
 | Client portal → Verify online; staff fetch on Verification History | Setu Account Aggregator (accounts + balances) | 2.3–2.5 | `SETU_*` + `SETU_AA_PRODUCT_INSTANCE_ID` (+ `SETU_AA_VUA_SUFFIX`, `SETU_AA_BEARER_TOKEN`) | docs.setu.co; auth style differs between pages - confirm with Setu |
 | Client portal → Verify online | MSG91 e-mail OTP widget | 1.8 | `MSG91_AUTHKEY`, `MSG91_WIDGET_ID`, `MSG91_TOKEN_AUTH` | Server verify endpoint from MSG91's integration guide - confirm in the MSG91 panel |
-| Assets → Investments → Import holdings | CASParser | 8.1–8.7, 8.9 | `CASPARSER_API_KEY` | casparser.in/docs (public). Password defaults to the PAN on file. |
+| Assets → Investments → Import holdings | Self-hosted `casparser` (MIT, `services/cas-parser`), paid CASParser as fallback | 8.1–8.5, 8.7, 8.9 (self-hosted); 8.6 AIF and insurance need the paid key | `CAS_PARSER_SERVICE_URL` + `CAS_PARSER_SERVICE_TOKEN`, and/or `CASPARSER_API_KEY` | Self-hosted first; paid API only when the service is down or cannot read the statement, never for a wrong password. See services/cas-parser/README.md. Password defaults to the PAN on file. |
 
 Portal flows need `SUPABASE_SERVICE_ROLE_KEY` and **migration 0010** (`provider_sessions`, service-role ingest).
 Aadhaar eKYC, DigiLocker and AA are offered only under Part B consent; e-mail OTP under Part A or B.

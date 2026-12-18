@@ -77,7 +77,8 @@ export async function fetchAccountAggregatorData(form: FormData): Promise<Action
 }
 
 /**
- * Import a CAS (consolidated account statement) PDF through CASParser into the assets register.
+ * Import a CAS (consolidated account statement) PDF into the assets register, parsed by the self-hosted
+ * casparser service when configured, else (or as fallback) the paid CASParser API.
  * The PDF password defaults to the client's PAN from sealed values, so no identifier is typed.
  * Holdings are upserted by folio / demat account + ISIN (re-imports update, never duplicate).
  */
@@ -89,8 +90,8 @@ export async function importCasStatement(form: FormData): Promise<ActionResult> 
     if (file.size > 10 * 1024 * 1024) throw new Error('The PDF is larger than 10 MB.');
     if (!/pdf$/i.test(file.type) && !/\.pdf$/i.test(file.name)) throw new Error('Only PDF statements are supported.');
     const { db, staff } = await guard('clients:write', 'verification:ingest');
-    const { casParserConfigured, parseCasPdf } = await import('@/lib/verification/providers/casparser');
-    if (!casParserConfigured(process.env)) throw new Error('CASParser is not configured (CASPARSER_API_KEY).');
+    const { casParserConfigured, parseCasPdf, casEngineLabel } = await import('@/lib/verification/providers/casparser');
+    if (!casParserConfigured(process.env)) throw new Error('No CAS parser is configured (CAS_PARSER_SERVICE_URL + CAS_PARSER_SERVICE_TOKEN, or CASPARSER_API_KEY).');
     const sources = await activeConsentSources(db, clientId);
     if (!sources.includes('DOCUMENTS') && !sources.includes('ALL')) throw new Error("The client's consent does not cover DOCUMENTS.");
 
@@ -106,22 +107,23 @@ export async function importCasStatement(form: FormData): Promise<ActionResult> 
     const cas = await parseCasPdf(process.env, { pdfBase64: Buffer.from(await file.arrayBuffer()).toString('base64'), password: password || null });
     if (!cas.holdings.length) return 'The statement was read but contained no holdings.';
     const asOf = (cas.statementTo ?? new Date().toISOString()).slice(0, 10);
+    const engine = casEngineLabel(cas.engine);
     let n = 0;
     for (const h of cas.holdings) {
       const { data, error } = await db
         .from('assets')
         .upsert(
-          { client_id: clientId, category: h.category, subtype: h.subtype, title: h.title.slice(0, 200), details: { ...h.details, cas_type: cas.casType, investor_name: cas.investorName }, value_mid: h.value, valuation_basis: h.value !== null ? (h.category === 'MUTUAL_FUND' ? 'NAV' : 'STATEMENT') : 'NOT_VALUED', valuation_date: asOf, pricing_source: `CAS ${cas.casType ?? ''} via CASParser`.trim(), liquidity: h.category === 'RETIREMENT' || h.category === 'INSURANCE' ? 'ILLIQUID' : 'LIQUID', evidence_class: 'AUTHORIZED_THIRD_PARTY', confidence: 'HIGH', source_key: 'CAS', dedupe_key: h.dedupeKey, created_by: staff.userId, updated_at: new Date().toISOString() },
+          { client_id: clientId, category: h.category, subtype: h.subtype, title: h.title.slice(0, 200), details: { ...h.details, cas_type: cas.casType, investor_name: cas.investorName }, value_mid: h.value, valuation_basis: h.value !== null ? (h.category === 'MUTUAL_FUND' ? 'NAV' : 'STATEMENT') : 'NOT_VALUED', valuation_date: asOf, pricing_source: `CAS ${cas.casType ?? ''} via ${engine}`.replace(/\s+/g, ' '), liquidity: h.category === 'RETIREMENT' || h.category === 'INSURANCE' ? 'ILLIQUID' : 'LIQUID', evidence_class: 'AUTHORIZED_THIRD_PARTY', confidence: 'HIGH', source_key: 'CAS', dedupe_key: h.dedupeKey, created_by: staff.userId, updated_at: new Date().toISOString() },
           { onConflict: 'client_id,dedupe_key' },
         )
         .select('id')
         .single();
       if (error) throw new Error(error.message);
-      if (h.value !== null) await db.from('asset_valuations').insert({ asset_id: data.id, basis: h.category === 'MUTUAL_FUND' ? 'NAV' : 'STATEMENT', value_mid: h.value, valuation_date: asOf, pricing_source: 'CASParser', methodology: 'Statement value', confidence: 'HIGH', created_by: staff.userId });
+      if (h.value !== null) await db.from('asset_valuations').insert({ asset_id: data.id, basis: h.category === 'MUTUAL_FUND' ? 'NAV' : 'STATEMENT', value_mid: h.value, valuation_date: asOf, pricing_source: engine, methodology: 'Statement value', confidence: 'HIGH', created_by: staff.userId });
       n++;
     }
-    await audit(db, { action: 'asset.cas_import', clientId, entityTable: 'assets', details: { holdings: n, casType: cas.casType, total: cas.totalValue, investorPanLast4: cas.investorPanLast4 } });
+    await audit(db, { action: 'asset.cas_import', clientId, entityTable: 'assets', details: { holdings: n, casType: cas.casType, total: cas.totalValue, investorPanLast4: cas.investorPanLast4, engine: cas.engine, warnings: cas.warnings.length } });
     revalidatePath(`/clients/${clientId}`, 'layout');
-    return `${n} holding(s) imported from the ${cas.casType ?? 'CAS'} statement${cas.totalValue ? ` (total INR ${Math.round(cas.totalValue).toLocaleString('en-IN')})` : ''}. Check the investor name matches the client: ${cas.investorName ?? 'not shown'}.`;
+    return `${n} holding(s) imported from the ${cas.casType ?? 'CAS'} statement${cas.totalValue ? ` (total INR ${Math.round(cas.totalValue).toLocaleString('en-IN')})` : ''}. Check the investor name matches the client: ${cas.investorName ?? 'not shown'}.${cas.warnings.length ? ` The parser flagged ${cas.warnings.length} item(s) that did not reconcile; check those holdings against the PDF.` : ''} Parsed by ${engine}.`;
   });
 }

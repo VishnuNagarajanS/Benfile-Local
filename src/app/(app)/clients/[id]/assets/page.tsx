@@ -11,7 +11,7 @@ import { RelationshipGraph, type GraphEdge } from '@/components/charts/relations
 import { AddAssetForm, AddLiabilityForm, AddWealthEventForm, AddFamilyLinkForm } from '@/components/wealth/asset-forms';
 import { updateAssetStatus } from '@/lib/actions-wealth';
 import { importCasStatement } from '@/lib/actions-verification';
-import { casParserConfigured } from '@/lib/verification/providers/casparser';
+import { casParserConfigured, casSelfHostedConfigured } from '@/lib/verification/providers/casparser';
 import { RELIABLE_EVIDENCE, type AssetRow, type Confidence, type LiabilityRow, type ValuationBasis } from '@/lib/wealth/types';
 
 const num = (v: unknown): number | null => (v === null || v === undefined || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
@@ -170,7 +170,7 @@ export default async function AssetsPage({ params }: { params: Promise<{ id: str
                 <span className="label">PDF password (blank = client PAN on file)</span>
                 <input type="password" name="password" className="input py-1" autoComplete="off" />
               </label>
-              <button type="submit" className="btn btn-sm" disabled={!casParserConfigured(process.env)} title={casParserConfigured(process.env) ? 'Parse the statement with CASParser (1 credit) and import holdings' : 'Set CASPARSER_API_KEY to enable'}>
+              <button type="submit" className="btn btn-sm" disabled={!casParserConfigured(process.env)} title={casSelfHostedConfigured(process.env) ? 'Parse the statement with the self-hosted casparser service (free) and import holdings' : casParserConfigured(process.env) ? 'Parse the statement with CASParser (1 credit) and import holdings' : 'Set CAS_PARSER_SERVICE_URL + CAS_PARSER_SERVICE_TOKEN (self-hosted) or CASPARSER_API_KEY to enable'}>
                 Import holdings
               </button>
             </ActionForm>
