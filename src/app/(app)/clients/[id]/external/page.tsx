@@ -33,10 +33,69 @@ export default async function ExternalPage({ params, searchParams }: { params: P
     db.from('refresh_schedules').select('*').eq('client_id', id).maybeSingle(),
   ]);
   const consent = c360.consents.find((c) => c.status === 'GRANTED');
-  const all = findings ?? [];
-  const shown = filter === 'review' ? all.filter((f) => f.review_status === 'PENDING' && (f.data?.humanReviewRequired || f.match_status !== 'CONFIRMED')) : filter === 'risks' ? all.filter((f) => f.category === 'POTENTIAL_ADVERSE' || f.result_type === 'LEGAL_RECORD' || (f.data?.hits ?? 0) > 0) : filter === 'identity' ? all.filter((f) => ['PROFESSIONAL_PROFILE', 'SOCIAL_PROFILE', 'WEB_MENTION'].includes(f.result_type)) : all;
+  const everything = findings ?? [];
+  type Finding = (typeof everything)[number];
+  // Retired records (sandbox illustrations, records scored as someone else) stay out of the lists unless asked for.
+  const retiredRows = everything.filter((f) => f.review_status === 'SUPERSEDED');
+  const all = everything.filter((f) => f.review_status !== 'SUPERSEDED');
+  const shown = filter === 'retired' ? retiredRows : filter === 'review' ? all.filter((f) => f.review_status === 'PENDING' && (f.data?.humanReviewRequired || f.match_status !== 'CONFIRMED')) : filter === 'risks' ? all.filter((f) => f.category === 'POTENTIAL_ADVERSE' || f.result_type === 'LEGAL_RECORD' || (f.data?.hits ?? 0) > 0) : filter === 'identity' ? all.filter((f) => ['PROFESSIONAL_PROFILE', 'SOCIAL_PROFILE', 'WEB_MENTION'].includes(f.result_type)) : all;
   const pending = all.filter((f) => f.review_status === 'PENDING').length;
   const connectors = listConnectors();
+
+  const isWeak = (f: Finding) => f.review_status === 'PENDING' && f.match_status === 'LOW_CONFIDENCE';
+  const renderFinding = (f: Finding) => {
+    const data = (f.data ?? {}) as Record<string, unknown>;
+    const reasons = (f.match_reasons as { reasons?: string[]; gaps?: string[] }) ?? {};
+    return (
+      <li key={f.id} className={`rounded-lg border p-3 ${f.review_status === 'ADDED' ? 'border-verified/30 bg-verified/5' : f.review_status === 'REJECTED' || f.review_status === 'SUPERSEDED' ? 'border-white/[0.05] opacity-60' : f.review_status === 'FLAGGED' ? 'border-amber-400/30' : 'border-white/[0.07] bg-ink-900'}`}>
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge tone="neutral">{RESULT_TYPE_LABEL[f.result_type as ResultType] ?? f.result_type}</Badge>
+              <EntityMatchBadge status={f.match_status} score={f.match_score} />
+              <Badge tone="muted" title={TIER_LABEL[f.tier as SourceTier]}>
+                Tier {f.tier}
+              </Badge>
+              <ModeBadge mode={String(data.mode ?? 'LIVE')} />
+              <StatusBadge status={f.review_status} />
+              {f.category === 'POTENTIAL_ADVERSE' ? <Badge tone="bad">{String(data.categoryLabel ?? 'Potential adverse media')}</Badge> : f.severity && f.severity !== 'INFO' ? <Badge tone={f.severity === 'HIGH' ? 'bad' : 'warn'}>{f.severity}</Badge> : null}
+              {f.entity_role ? <Badge tone="warn">role: {f.entity_role.replace(/_/g, ' ')}</Badge> : null}
+            </div>
+            <h4 className="mt-1.5 text-sm font-semibold text-ink-100">
+              {f.url ? (
+                <a href={f.url} target="_blank" rel="noreferrer noopener" className="hover:underline">
+                  {f.title}
+                </a>
+              ) : (
+                f.title
+              )}
+            </h4>
+            {f.excerpt ? <p className="mt-1 text-xs text-ink-300">{f.excerpt}</p> : null}
+            <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-ink-500">
+              <span>Source: {f.source_name}</span>
+              {f.published_at ? <span>Published {formatDate(f.published_at)}</span> : null}
+              <span>Retrieved {formatDateTime(f.retrieved_at)}</span>
+              {f.record_id ? <span className="mono">{f.record_id}</span> : null}
+              {f.url ? <span className="mono truncate max-w-xs">{f.url}</span> : null}
+            </div>
+            <details className="mt-2 text-xs">
+              <summary className="cursor-pointer text-ink-400">Match reasoning & record</summary>
+              <div className="mt-1 grid gap-2 sm:grid-cols-2">
+                <div>
+                  <div className="text-ink-400">Reasons</div>
+                  <ul className="text-emerald-300">{(reasons.reasons ?? []).map((r) => <li key={r}>+ {r}</li>)}</ul>
+                  <ul className="text-ink-500">{(reasons.gaps ?? []).map((g) => <li key={g}>- {g} not corroborated</li>)}</ul>
+                </div>
+                <pre className="mono max-h-48 overflow-auto rounded bg-ink-950 p-2 text-[10.5px] text-ink-300">{JSON.stringify(Object.fromEntries(Object.entries(data).filter(([k]) => !['mode', 'categoryLabel', 'humanReviewRequired', 'connectorName'].includes(k))), null, 2)}</pre>
+              </div>
+            </details>
+            {f.review_note ? <p className="mt-1 text-[11px] text-gold-300">Reviewer: {f.review_note}</p> : null}
+          </div>
+          {canReview && f.review_status === 'PENDING' ? <FindingReview id={f.id} /> : null}
+        </div>
+      </li>
+    );
+  };
 
   return (
     <div className="space-y-4">
@@ -83,6 +142,7 @@ export default async function ExternalPage({ params, searchParams }: { params: P
           ['review', 'Potential identity matches (pending review)', all.filter((f) => f.review_status === 'PENDING').length],
           ['risks', 'Potential risks', all.filter((f) => f.category === 'POTENTIAL_ADVERSE' || f.result_type === 'LEGAL_RECORD').length],
           ['identity', 'Digital footprint', all.filter((f) => ['PROFESSIONAL_PROFILE', 'SOCIAL_PROFILE', 'WEB_MENTION'].includes(f.result_type)).length],
+          ['retired', 'Retired (not this client / sandbox)', retiredRows.length],
         ].map(([k, l, n]) => (
           <a key={String(k)} href={`?filter=${k}`} className={`rounded border px-2 py-1 ${filter === k || (!filter && !k) ? 'border-gold-500/40 text-gold-300' : 'border-white/10 text-ink-300'}`}>
             {l} <span className="mono">{n}</span>
@@ -91,67 +151,25 @@ export default async function ExternalPage({ params, searchParams }: { params: P
         {pending ? <Badge tone="warn">{pending} awaiting review</Badge> : null}
       </div>
 
-      {!all.length ? <Empty>No external findings yet. Run a search above.</Empty> : null}
+      {!everything.length ? <Empty>No external findings yet. Run a search above.</Empty> : null}
       {SECTIONS.map((sec) => {
         const items = shown.filter((f) => sec.types.includes(f.result_type as ResultType));
         if (!items.length) return null;
+        const weak = filter === 'retired' ? [] : items.filter(isWeak);
+        const strong = items.filter((f) => !weak.includes(f));
         return (
           <Panel key={sec.title} title={sec.title} right={<Badge tone="muted">{items.length}</Badge>}>
             <ul className="space-y-3">
-              {items.map((f) => {
-                const data = (f.data ?? {}) as Record<string, unknown>;
-                const reasons = (f.match_reasons as { reasons?: string[]; gaps?: string[] }) ?? {};
-                return (
-                  <li key={f.id} className={`rounded-lg border p-3 ${f.review_status === 'ADDED' ? 'border-verified/30 bg-verified/5' : f.review_status === 'REJECTED' || f.review_status === 'SUPERSEDED' ? 'border-white/[0.05] opacity-60' : f.review_status === 'FLAGGED' ? 'border-amber-400/30' : 'border-white/[0.07] bg-ink-900'}`}>
-                    <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge tone="neutral">{RESULT_TYPE_LABEL[f.result_type as ResultType] ?? f.result_type}</Badge>
-                          <EntityMatchBadge status={f.match_status} score={f.match_score} />
-                          <Badge tone="muted" title={TIER_LABEL[f.tier as SourceTier]}>
-                            Tier {f.tier}
-                          </Badge>
-                          <ModeBadge mode={String(data.mode ?? 'LIVE')} />
-                          <StatusBadge status={f.review_status} />
-                          {f.category === 'POTENTIAL_ADVERSE' ? <Badge tone="bad">{String(data.categoryLabel ?? 'Potential adverse media')}</Badge> : f.severity && f.severity !== 'INFO' ? <Badge tone={f.severity === 'HIGH' ? 'bad' : 'warn'}>{f.severity}</Badge> : null}
-                          {f.entity_role ? <Badge tone="warn">role: {f.entity_role.replace(/_/g, ' ')}</Badge> : null}
-                        </div>
-                        <h4 className="mt-1.5 text-sm font-semibold text-ink-100">
-                          {f.url ? (
-                            <a href={f.url} target="_blank" rel="noreferrer noopener" className="hover:underline">
-                              {f.title}
-                            </a>
-                          ) : (
-                            f.title
-                          )}
-                        </h4>
-                        {f.excerpt ? <p className="mt-1 text-xs text-ink-300">{f.excerpt}</p> : null}
-                        <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-ink-500">
-                          <span>Source: {f.source_name}</span>
-                          {f.published_at ? <span>Published {formatDate(f.published_at)}</span> : null}
-                          <span>Retrieved {formatDateTime(f.retrieved_at)}</span>
-                          {f.record_id ? <span className="mono">{f.record_id}</span> : null}
-                          {f.url ? <span className="mono truncate max-w-xs">{f.url}</span> : null}
-                        </div>
-                        <details className="mt-2 text-xs">
-                          <summary className="cursor-pointer text-ink-400">Match reasoning & record</summary>
-                          <div className="mt-1 grid gap-2 sm:grid-cols-2">
-                            <div>
-                              <div className="text-ink-400">Reasons</div>
-                              <ul className="text-emerald-300">{(reasons.reasons ?? []).map((r) => <li key={r}>+ {r}</li>)}</ul>
-                              <ul className="text-ink-500">{(reasons.gaps ?? []).map((g) => <li key={g}>- {g} not corroborated</li>)}</ul>
-                            </div>
-                            <pre className="mono max-h-48 overflow-auto rounded bg-ink-950 p-2 text-[10.5px] text-ink-300">{JSON.stringify(Object.fromEntries(Object.entries(data).filter(([k]) => !['mode', 'categoryLabel', 'humanReviewRequired', 'connectorName'].includes(k))), null, 2)}</pre>
-                          </div>
-                        </details>
-                        {f.review_note ? <p className="mt-1 text-[11px] text-gold-300">Reviewer: {f.review_note}</p> : null}
-                      </div>
-                      {canReview && f.review_status === 'PENDING' ? <FindingReview id={f.id} /> : null}
-                    </div>
-                  </li>
-                );
-              })}
+              {strong.map(renderFinding)}
             </ul>
+            {weak.length ? (
+              <details className="mt-3 rounded-lg border border-white/[0.05] p-2">
+                <summary className="cursor-pointer text-xs text-ink-400">
+                  {weak.length} weaker match{weak.length === 1 ? '' : 'es'} - probably not this client (little or nothing beyond the name agrees)
+                </summary>
+                <ul className="mt-2 space-y-3 opacity-80">{weak.map(renderFinding)}</ul>
+              </details>
+            ) : null}
           </Panel>
         );
       })}

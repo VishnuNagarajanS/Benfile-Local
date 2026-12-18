@@ -9,7 +9,7 @@
 import type { CanonicalProfile } from '@/lib/canonical/types';
 import { requiresHumanReview, resolveEntity, type MatchResult, type SubjectIdentity } from '@/lib/engines/entity-resolution';
 import { classifyMedia } from '@/lib/engines/media';
-import { composeRegistry } from './live';
+import { composeRegistry, disabledSandboxes } from './live';
 import { SANDBOX_CONNECTORS } from './sandbox-connectors';
 import type { ConnectorCapability, ConnectorContext, ExternalConnector, RawFinding } from './types';
 
@@ -32,6 +32,8 @@ export interface OrchestrationResult {
   connectorsRun: string[];
   connectorsSkipped: Array<{ key: string; reason: string }>;
   findings: ResolvedFinding[];
+  /** `connectorKey:recordId` of records scored NOT_A_MATCH and left out. */
+  droppedRecords: string[];
   summary: Record<string, number>;
 }
 
@@ -78,6 +80,9 @@ export function buildSubject(p: CanonicalProfile, extra: { emailHashes?: string[
   };
 }
 
+/** Screening outcomes ("no hits" included) are evidence that a check ran, so they are kept whatever the match. */
+const ALWAYS_KEPT = new Set<RawFinding['resultType']>(['SANCTIONS_SCREEN', 'PEP_SCREEN']);
+
 const CAP_ORDER: ConnectorCapability[] = ['verifyIdentity', 'searchCompanies', 'searchDirectorships', 'searchSanctions', 'searchLegalRecords', 'searchEmployment', 'searchProfessionalProfiles', 'searchPerson', 'searchAssets', 'searchPublicSocialProfiles', 'searchMedia'];
 
 export async function runExternalSearch(
@@ -90,6 +95,9 @@ export async function runExternalSearch(
   const wanted = opts.connectorKeys?.length ? all.filter((c) => opts.connectorKeys!.includes(c.key)) : all;
   const connectorsRun: string[] = [];
   const connectorsSkipped: OrchestrationResult['connectorsSkipped'] = [];
+  for (const c of disabledSandboxes(SANDBOX_CONNECTORS)) {
+    if (!opts.connectorKeys?.length || opts.connectorKeys.includes(c.key)) connectorsSkipped.push({ key: c.key, reason: 'No live provider connected for this source (sandbox data is off)' });
+  }
   const raw: Array<{ c: ExternalConnector; f: RawFinding }> = [];
 
   for (const c of wanted) {
@@ -114,6 +122,7 @@ export async function runExternalSearch(
   // De-duplicate by connector + recordId, then by URL.
   const seen = new Set<string>();
   const findings: ResolvedFinding[] = [];
+  const droppedRecords: string[] = [];
   for (const { c, f } of raw) {
     const k = `${c.key}:${f.recordId}`;
     const uk = f.url ? `url:${f.url}` : k;
@@ -121,6 +130,11 @@ export async function runExternalSearch(
     seen.add(k);
     seen.add(uk);
     const match = resolveEntity(subject, { ...f.candidate, officialRecordMatch: f.officialRecordMatch });
+    // A record that is not about this person is noise: it is counted, not stored. Screening outcomes are always kept.
+    if (match.status === 'NOT_A_MATCH' && !ALWAYS_KEPT.has(f.resultType)) {
+      droppedRecords.push(k);
+      continue;
+    }
     const text = `${f.title} ${f.excerpt ?? ''}`;
     const media = f.resultType === 'NEWS' || f.resultType === 'WEB_MENTION' ? classifyMedia(text, c.tier) : null;
     const legal = f.resultType === 'LEGAL_RECORD';
@@ -151,5 +165,7 @@ export async function runExternalSearch(
   summary.total = findings.length;
   summary.reviewRequired = findings.filter((f) => f.humanReviewRequired).length;
   summary.adverse = findings.filter((f) => f.category === 'POTENTIAL_ADVERSE').length;
-  return { subject, connectorsRun, connectorsSkipped, findings, summary };
+  summary.lowConfidence = findings.filter((f) => f.match.status === 'LOW_CONFIDENCE').length;
+  summary.droppedNotAMatch = droppedRecords.length;
+  return { subject, connectorsRun, connectorsSkipped, findings, droppedRecords, summary };
 }

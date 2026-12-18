@@ -1,13 +1,23 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import sample from '../fixtures/india-composite-sample.json';
 import { indiaKycCompositeAdapter } from '@/lib/providers/india-kyc-composite';
-import { buildSubject, runExternalSearch } from '@/lib/external/orchestrator';
+import { buildSubject, registerConnector, resetConnectorRegistry, runExternalSearch } from '@/lib/external/orchestrator';
 import { compareTimeline } from '@/lib/external/timeline';
 
 const NOW = new Date('2026-09-06T00:00:00Z');
 const profile = indiaKycCompositeAdapter.normalize(sample).profile;
 
 describe('external intelligence orchestrator', () => {
+  // The illustrative sandbox connectors are opt-in; these tests exercise the pipeline with them.
+  beforeAll(() => {
+    process.env.EXTERNAL_SANDBOX = 'true';
+    resetConnectorRegistry();
+  });
+  afterAll(() => {
+    delete process.env.EXTERNAL_SANDBOX;
+    resetConnectorRegistry();
+  });
+
   it('refuses connectors the consent does not authorise', async () => {
     const r = await runExternalSearch(buildSubject(profile), { purpose: 'KYC', consentSources: ['CORPORATE'], now: NOW });
     expect(r.connectorsRun).toEqual(['mca-sandbox', 'gst-sandbox']);
@@ -36,6 +46,42 @@ describe('external intelligence orchestrator', () => {
     expect(court.entityRole).toBe('RESPONDENT');
     expect(court.humanReviewRequired).toBe(true);
     expect(r.summary.total).toBe(r.findings.length);
+  });
+});
+
+describe('weak-match filtering', () => {
+  const subject = { ...buildSubject(profile), fullName: 'Rohan Kumar Mehta' };
+  const finding = (recordId: string, resultType: any, candidate: Record<string, unknown>, data: Record<string, unknown> = {}) => ({ recordId, resultType, title: recordId, excerpt: null, url: null, publishedAt: null, sourceName: 'test', candidate, data });
+  beforeAll(() => {
+    registerConnector({
+      key: 'weak-test',
+      name: 'Weak test',
+      sourceKey: 'WEB',
+      sourceClass: 'PUBLIC_WEB',
+      tier: 6,
+      mode: 'LIVE',
+      capabilities: ['searchPerson'],
+      requiresConsentFor: [],
+      async searchPerson() {
+        return [
+          finding('same-name', 'WEB_MENTION', { name: 'Rohan Kumar Mehta' }),
+          finding('other-person', 'WEB_MENTION', { name: 'Priya Sharma' }),
+          finding('nothing-shown', 'WEB_MENTION', { name: null }),
+          finding('sanctions-screen', 'SANCTIONS_SCREEN', { name: 'Someone Else' }, { hits: 0 }),
+        ];
+      },
+    });
+  });
+  it('leaves out records that are not this person but keeps screening outcomes', async () => {
+    const r = await runExternalSearch(subject, { purpose: 'KYC', consentSources: ['ALL'], connectorKeys: ['weak-test'], now: NOW });
+    expect(r.findings.map((f) => f.recordId).sort()).toEqual(['same-name', 'sanctions-screen']);
+    expect(r.droppedRecords.sort()).toEqual(['weak-test:nothing-shown', 'weak-test:other-person']);
+    expect(r.summary.droppedNotAMatch).toBe(2);
+    expect(r.findings.find((f) => f.recordId === 'same-name')!.match.status).toBe('LOW_CONFIDENCE');
+  });
+  it('reports sources whose sandbox is off', async () => {
+    const r = await runExternalSearch(subject, { purpose: 'KYC', consentSources: ['ALL'], now: NOW });
+    expect(r.connectorsSkipped.find((s) => s.key === 'media-sandbox')?.reason).toMatch(/sandbox data is off/);
   });
 });
 

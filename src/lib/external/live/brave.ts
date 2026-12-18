@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import type { SubjectIdentity } from '@/lib/engines/entity-resolution';
 import { asArray, asRecord, asString, httpRequest, pick, setRateLimit } from '@/lib/integrations/http';
 import type { ConnectorContext, ExternalConnector, RawFinding } from '../types';
+import { candidateFromText } from './text-candidate';
 
 const WEB_URL = 'https://api.search.brave.com/res/v1/web/search';
 const NEWS_URL = 'https://api.search.brave.com/res/v1/news/search';
@@ -61,7 +62,8 @@ function toFinding(r: Record<string, unknown>, s: SubjectIdentity, kind: 'WEB_ME
     url,
     publishedAt: publishedAt(r),
     sourceName: host,
-    candidate: { name: s.fullName, employer: s.employers[0] ?? null, city: s.cities[0] ?? null, website: host },
+    // Only what the result itself shows counts; the searched name, employer and city are never assumed.
+    candidate: { ...candidateFromText(s, `${title} ${excerpt ?? ''}`), website: host },
     data: { host, language: asString(r.language), familyFriendly: r.family_friendly ?? null, query: buildQuery(s) },
     category: kind === 'NEWS' ? 'MEDIA' : 'WEB',
   };

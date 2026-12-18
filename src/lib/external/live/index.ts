@@ -47,15 +47,32 @@ export function configuredFactories(env: Env = process.env): LiveConnectorFactor
   return LIVE_CONNECTOR_FACTORIES.filter((f) => f.envVars.every((k) => !!env[k]?.trim()));
 }
 
-/** Keys of sandbox connectors that a configured live connector has replaced. */
-export function supersededSandboxKeys(env: Env = process.env): string[] {
-  return [...new Set(configuredFactories(env).flatMap((f) => f.supersedes))];
+/**
+ * Sandbox connectors return made-up illustrative records built from the subject's own name and employer.
+ * They are off unless EXTERNAL_SANDBOX=true (demos, local development), so a real client's results only
+ * ever come from licensed live providers.
+ */
+export function sandboxEnabled(env: Env = process.env): boolean {
+  return env.EXTERNAL_SANDBOX?.trim().toLowerCase() === 'true';
 }
 
-/** Sandbox connectors + configured live connectors, with superseded sandboxes removed. */
+/** Keys of sandbox connectors that a configured live connector has replaced (all of them while the sandbox is off). */
+export function supersededSandboxKeys(env: Env = process.env, sandbox: ExternalConnector[] = []): string[] {
+  const replaced = configuredFactories(env).flatMap((f) => f.supersedes);
+  return [...new Set(sandboxEnabled(env) ? replaced : [...replaced, ...sandbox.map((c) => c.key)])];
+}
+
+/** Sandbox connectors that are left out because the sandbox is off and no live connector covers their source. */
+export function disabledSandboxes(sandbox: ExternalConnector[], env: Env = process.env): ExternalConnector[] {
+  if (sandboxEnabled(env)) return [];
+  const drop = new Set(configuredFactories(env).flatMap((f) => f.supersedes));
+  return sandbox.filter((c) => !drop.has(c.key));
+}
+
+/** Configured live connectors, plus (when EXTERNAL_SANDBOX=true) the sandbox connectors they do not supersede. */
 export function composeRegistry(sandbox: ExternalConnector[], env: Env = process.env): ExternalConnector[] {
   const live = configuredFactories(env);
   const drop = new Set(live.flatMap((f) => f.supersedes));
   const clean = cleanEnv(env);
-  return [...live.map((f) => f.build(clean)), ...sandbox.filter((c) => !drop.has(c.key))];
+  return [...live.map((f) => f.build(clean)), ...(sandboxEnabled(env) ? sandbox.filter((c) => !drop.has(c.key)) : [])];
 }

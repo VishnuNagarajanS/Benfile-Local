@@ -4,9 +4,10 @@ import { indiaKycCompositeAdapter } from '@/lib/providers/india-kyc-composite';
 import { buildSubject } from '@/lib/external/orchestrator';
 import { HttpError, httpRequest, resetRateLimits, setRateLimit } from '@/lib/integrations/http';
 import { INTEGRATION_CATALOG, catalogEnvVars, integrationStatus, isConfigured, summarizeCatalog } from '@/lib/integrations/catalog';
-import { composeRegistry, configuredFactories, LIVE_CONNECTOR_FACTORIES } from '@/lib/external/live';
+import { composeRegistry, configuredFactories, disabledSandboxes, LIVE_CONNECTOR_FACTORIES, supersededSandboxKeys } from '@/lib/external/live';
 import { SANDBOX_CONNECTORS } from '@/lib/external/sandbox-connectors';
 import { braveNewsConnector, braveWebConnector, buildQuery } from '@/lib/external/live/brave';
+import { candidateFromText } from '@/lib/external/live/text-candidate';
 import { complyAdvantageConnector, parseHits } from '@/lib/external/live/complyadvantage';
 import { eCourtsConnector, parseCases } from '@/lib/external/live/ecourts';
 import { attestrConnector, isoDate, parseAutocomplete } from '@/lib/external/live/attestr';
@@ -194,12 +195,27 @@ describe('Dilisense connector', () => {
 });
 
 describe('live registry composition', () => {
-  it('keeps every sandbox when nothing is configured', () => {
+  it('runs no made-up sandbox data unless EXTERNAL_SANDBOX=true', () => {
     expect(configuredFactories({})).toEqual([]);
-    expect(composeRegistry(SANDBOX_CONNECTORS, {}).map((c) => c.key)).toEqual(SANDBOX_CONNECTORS.map((c) => c.key));
+    expect(composeRegistry(SANDBOX_CONNECTORS, {})).toEqual([]);
+    expect(disabledSandboxes(SANDBOX_CONNECTORS, {}).map((c) => c.key)).toEqual(SANDBOX_CONNECTORS.map((c) => c.key));
+    expect(supersededSandboxKeys({}, SANDBOX_CONNECTORS)).toEqual(SANDBOX_CONNECTORS.map((c) => c.key));
+  });
+  it('keeps every sandbox when EXTERNAL_SANDBOX=true and nothing is configured', () => {
+    const env = { EXTERNAL_SANDBOX: 'true' };
+    expect(composeRegistry(SANDBOX_CONNECTORS, env).map((c) => c.key)).toEqual(SANDBOX_CONNECTORS.map((c) => c.key));
+    expect(disabledSandboxes(SANDBOX_CONNECTORS, env)).toEqual([]);
+    expect(supersededSandboxKeys(env, SANDBOX_CONNECTORS)).toEqual([]);
+  });
+  it('without the sandbox, lists only live connectors and reports uncovered sources', () => {
+    const env = { BRAVE_SEARCH_API_KEY: 'b' };
+    expect(composeRegistry(SANDBOX_CONNECTORS, env).map((c) => c.key)).toEqual(['brave-web', 'brave-news']);
+    const off = disabledSandboxes(SANDBOX_CONNECTORS, env).map((c) => c.key);
+    expect(off).toContain('mca-sandbox');
+    expect(off).not.toContain('web-sandbox');
   });
   it('replaces superseded sandboxes with live connectors', () => {
-    const keys = composeRegistry(SANDBOX_CONNECTORS, { COMPLYADVANTAGE_API_KEY: 'k', BRAVE_SEARCH_API_KEY: 'b', OPENSANCTIONS_API_KEY: 'o' }).map((c) => c.key);
+    const keys = composeRegistry(SANDBOX_CONNECTORS, { EXTERNAL_SANDBOX: 'true', COMPLYADVANTAGE_API_KEY: 'k', BRAVE_SEARCH_API_KEY: 'b', OPENSANCTIONS_API_KEY: 'o' }).map((c) => c.key);
     expect(keys).toContain('complyadvantage');
     expect(keys).toContain('opensanctions');
     expect(keys).not.toContain('dilisense');
@@ -236,6 +252,32 @@ describe('Brave connectors', () => {
     expect(f[0].resultType).toBe('NEWS');
     expect(f[0].sourceName).toBe('news.example.com');
     expect(f[0].category).toBe('MEDIA');
+  });
+  it('scores only what the result text shows, never the searched name', async () => {
+    const employer = subject.employers[0];
+    const { fetchImpl } = fakeFetch(() => ({
+      body: {
+        web: {
+          results: [
+            { title: `${subject.fullName} - ${employer}`, url: 'https://example.org/a', description: 'Team page' },
+            { title: 'Unrelated page', url: 'https://example.org/b', description: 'Nothing about the client here' },
+          ],
+        },
+      },
+    }));
+    const f = await braveWebConnector({ apiKey: 'k', fetchImpl }).searchPerson!(subject, ctx);
+    expect(f[0].candidate).toMatchObject({ name: subject.fullName, employer });
+    expect(f[1].candidate).toMatchObject({ name: null, employer: null, city: null });
+  });
+});
+
+describe('text candidate', () => {
+  const s = { ...subject, fullName: 'Rohan Kumar Mehta', employers: ['ABC Technologies Pvt Ltd'], cities: ['Bengaluru'] };
+  it('takes the full name, a partial name, or none, and only shown employer / city', () => {
+    expect(candidateFromText(s, 'Mr. Rohan Kumar Mehta joins board')).toMatchObject({ name: 'Rohan Kumar Mehta', employer: null, city: null });
+    expect(candidateFromText(s, 'Rohan Mehta of ABC Technologies, Bengaluru')).toMatchObject({ name: 'ROHAN MEHTA', employer: 'ABC Technologies Pvt Ltd', city: 'Bengaluru' });
+    expect(candidateFromText(s, 'Kumar Sanu concert in Chennai').name).toBeNull();
+    expect(candidateFromText(s, 'Rohanath Mehtani').name).toBeNull();
   });
 });
 
@@ -326,6 +368,13 @@ describe('Attestr MCA connector', () => {
     expect(f[0].officialRecordMatch).toBe(true);
     expect(calls[0].url).toContain('/autocomplete');
     expect((calls[0].init.headers as Record<string, string>).authorization).toBe('Basic abc');
+  });
+  it('drops companies whose name does not match and confirms none when the exact name is shared', async () => {
+    const rows = [auto[0], { ...auto[0], indexId: 'U11111MH2015PTC000001' }, { ...auto[0], indexId: 'U22222DL2001PTC000002', businessName: 'Zeta Foods Limited' }];
+    const { fetchImpl } = fakeFetch(() => ({ body: rows }));
+    const f = await attestrConnector({ authToken: 'abc', fetchImpl }).searchCompanies!(subject, ctx);
+    expect(f.map((x) => x.data.cin)).toEqual(['U72200KA2009PTC054321', 'U11111MH2015PTC000001']);
+    expect(f.every((x) => !x.officialRecordMatch)).toBe(true);
   });
   it('emits a DIRECTORSHIP only for directors whose name matches the subject', async () => {
     const { fetchImpl, calls } = fakeFetch((url) => ({ body: url.endsWith('/master') ? master : auto }));

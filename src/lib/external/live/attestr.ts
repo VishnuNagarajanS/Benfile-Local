@@ -85,8 +85,14 @@ export function attestrConnector(o: AttestrOptions): ExternalConnector {
       for (const employer of s.employers.slice(0, 3)) {
         if (employer.trim().length < 3) continue;
         const res = await post('/autocomplete', { businessName: employer.slice(0, 100), limit: 5, sort: '-score' });
-        for (const c of parseAutocomplete(res.data).slice(0, Math.min(5, ctx.maxResults))) {
-          const nameMatch = compareNames(employer, c.name);
+        const companies = parseAutocomplete(res.data)
+          .slice(0, Math.min(5, ctx.maxResults))
+          .map((c) => ({ c, nameMatch: compareNames(employer, c.name) }))
+          // A company whose name does not match the employer is someone else's company, not a lead.
+          .filter(({ nameMatch }) => nameMatch.status !== 'MISMATCH');
+        // The registry confirms the employer only when exactly one company carries its exact name.
+        const exact = companies.filter(({ nameMatch }) => nameMatch.status === 'MATCH').length;
+        for (const { c, nameMatch } of companies) {
           out.push({
             recordId: `cin:${c.reg}`,
             resultType: 'CORPORATE_RECORD',
@@ -97,7 +103,7 @@ export function attestrConnector(o: AttestrOptions): ExternalConnector {
             sourceName: 'MCA21 via Attestr',
             candidate: { employer: c.name, city: c.city },
             data: { cin: c.reg, companyName: c.name, status: c.status, type: c.type, active: c.active, incorporationDate: c.incorporated, registeredOffice: c.address ?? ([c.city, c.state].filter(Boolean).join(', ') || null), employerQueried: employer, employerNameMatch: nameMatch.status, relationToClient: 'EMPLOYER' },
-            officialRecordMatch: nameMatch.status === 'MATCH',
+            officialRecordMatch: nameMatch.status === 'MATCH' && exact === 1,
             category: 'CORPORATE',
           });
         }

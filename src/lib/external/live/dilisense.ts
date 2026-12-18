@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import type { SubjectIdentity } from '@/lib/engines/entity-resolution';
 import { asArray, asNumber, asRecord, asString, httpRequest, pick, setRateLimit } from '@/lib/integrations/http';
 import type { ConnectorContext, ExternalConnector, RawFinding } from '../types';
+import { candidateFromText } from './text-candidate';
 
 const BASE_URL = 'https://api.dilisense.com/v1';
 setRateLimit('dilisense', 60);
@@ -179,8 +180,8 @@ export function dilisenseConnector(o: DilisenseOptions): ExternalConnector {
         url: a.url,
         publishedAt: a.timestamp,
         sourceName: a.url ? new URL(a.url).hostname : 'Dilisense adverse media',
-        // Dilisense matches on the name within the article; nothing else is corroborated, so entity resolution scores it on name only.
-        candidate: { name: s.fullName },
+        // Dilisense matched the name inside the article, so the name stands; employer and city count only when the headline or snippet shows them.
+        candidate: { ...candidateFromText(s, `${a.headline} ${a.snippet ?? ''}`), name: s.fullName },
         data: { adverseMediaCategory: a.category, language: a.language, totalHits, hitsByCategory: byCategory },
         category: 'MEDIA',
       }));
