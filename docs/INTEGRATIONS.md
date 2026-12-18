@@ -45,7 +45,7 @@ verification run** merged over the latest payload (india-kyc-composite shape). N
 | --- | --- | --- | --- | --- |
 | Verification History → Provider checks → Bank account | Setu penny drop | 1.6, 2.1 | `SETU_CLIENT_ID`, `SETU_CLIENT_SECRET`, `SETU_BAV_PRODUCT_INSTANCE_ID` (`SETU_ENV=production` for live hosts) | docs.setu.co (public). Never retried automatically. |
 | … → PAN, Mobile | HyperVerge | 1.2, 1.7 | `HYPERVERGE_APP_ID`, `HYPERVERGE_APP_KEY` (+ `HYPERVERGE_BASE_URL`, `HYPERVERGE_MOBILE_URL`) | Current docs are behind HyperVerge's login; built on the public legacy `verifyPAN` spec. **Confirm with HyperVerge before going live.** |
-| … → Address | Mappls address validation | 1.9 | `MAPPLS_CLIENT_ID`, `MAPPLS_CLIENT_SECRET` (or `MAPPLS_REST_KEY`) | developer.mappls.com (public) |
+| … → Address | Mappls address validation (falls back to Geocode when the reserved Address Validation API is not enabled for the key) | 1.9 | `MAPPLS_CLIENT_ID`, `MAPPLS_CLIENT_SECRET` (or `MAPPLS_REST_KEY`) | developer.mappls.com (public) |
 | … → Employment, GST | Indiconnect BizStack (UAN lookup by mobile → UAN history; GST) | 4.2, 5.8 | `INDICONNECT_APP_ID`, `INDICONNECT_SERVICE_KEY`, `INDICONNECT_AUTH_TOKEN` (`<accessKey>:<code>`), `INDICONNECT_BASE_URL` for production | developer.indiconnect.in (public; staging URL only) |
 | Client portal → Verify online | DigiLocker (OAuth + PKCE, e-Aadhaar HMAC checked) | 1.4 | `DIGILOCKER_CLIENT_ID`, `DIGILOCKER_CLIENT_SECRET` | Requester API spec v1.12 |
 | Client portal → Verify online | Setu Aadhaar eKYC | 1.3 | `SETU_*` + `SETU_EKYC_PRODUCT_INSTANCE_ID` | docs.setu.co; GET response fields not published - parser is tolerant |

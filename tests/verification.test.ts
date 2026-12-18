@@ -12,7 +12,7 @@ import { assertInputs, MissingInputError, type CheckContext, type VerificationIn
 import { aaFragment, parseAaSession, parseBav, parseSetuEkyc, setuBavProvider } from '@/lib/verification/providers/setu';
 import { hypervergeProvider, parseVerifyPan } from '@/lib/verification/providers/hyperverge';
 import { indiconnectProvider, parseGst, uanHistoryQuery } from '@/lib/verification/providers/indiconnect';
-import { mapplsProvider, resetMapplsToken } from '@/lib/verification/providers/mappls';
+import { mapplsProvider, parseGeocode, resetMapplsToken } from '@/lib/verification/providers/mappls';
 import { digilockerAuthorizeUrl, digilockerFragment, eAadhaarXml, parseEAadhaar, parseIssued, parseToken, pkcePair } from '@/lib/verification/providers/digilocker';
 import { parseVerifyAccessToken } from '@/lib/verification/providers/msg91';
 import { parseCas } from '@/lib/verification/providers/casparser';
@@ -196,6 +196,39 @@ describe('Mappls', () => {
     expect(calls[0].url).not.toContain('oauth/token');
     expect(calls[0].url).toContain('access_token=static-key');
     expect((f.addresses as any[])[0]).toMatchObject({ geo_validated: false, geo_validation_level: 'street' });
+  });
+
+  it('falls back to Geocode when Address Validation is denied, and skips the denied call next time', async () => {
+    const env = { MAPPLS_REST_KEY: 'static-key' };
+    const { fetchImpl, calls } = fakeFetch((url) =>
+      url.includes('addressValidation')
+        ? { status: 401, body: { error: 'Api Access Denied' } }
+        : { body: { copResults: { geocodeLevel: 'street', confidenceScore: 0.8, pincode: '600018', formattedAddress: 'Anna Salai, Teynampet, Chennai, Tamil Nadu, 600018' } } },
+    );
+    const input = { ...EMPTY, address: { line: 'Anna Salai, Teynampet', city: 'Chennai', state: 'Tamil Nadu', pincode: '600018' } };
+    const f = await mapplsProvider.run('ADDRESS', input, ctx(env, fetchImpl));
+    expect(calls.map((c) => c.url.includes('geocode'))).toEqual([false, true]);
+    expect((f.addresses as any[])[0]).toMatchObject({ geo_validated: true, geo_validation_method: 'GEOCODE', geo_validation_level: 'street', geo_confidence: 0.8, geo_pincode_match: true });
+
+    await mapplsProvider.run('ADDRESS', input, ctx(env, fetchImpl));
+    expect(calls).toHaveLength(3);
+    expect(calls[2].url).toContain('/geocode');
+  });
+
+  it('does not count a Geocode hit as validated when the PIN code differs or the match is only city-level', () => {
+    const input = { line: 'x', city: 'Chennai', state: 'Tamil Nadu', pincode: '600001' };
+    const pin = parseGeocode({ copResults: { geocodeLevel: 'street', pincode: '600018' } }, input, NOW).addresses as any[];
+    expect(pin[0]).toMatchObject({ geo_validated: false, geo_pincode_match: false });
+    const city = parseGeocode({ copResults: [{ geocodeLevel: 'city', pincode: '600001' }] }, input, NOW).addresses as any[];
+    expect(city[0]).toMatchObject({ geo_validated: false, geo_pincode_match: true });
+    expect((parseGeocode({}, input, NOW).addresses as any[])[0].geo_validated).toBeNull();
+  });
+
+  it('does not fall back on other errors', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => ({ status: 400, body: { error: 'bad address' } }));
+    const input = { ...EMPTY, address: { line: '12 Street', city: 'Chennai', state: null, pincode: null } };
+    await expect(mapplsProvider.run('ADDRESS', input, ctx({ MAPPLS_REST_KEY: 'k' }, fetchImpl))).rejects.toThrow(/400/);
+    expect(calls).toHaveLength(1);
   });
 });
 
