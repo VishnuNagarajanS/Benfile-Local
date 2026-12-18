@@ -42,7 +42,10 @@ export default async function ExternalPage({ params, searchParams }: { params: P
   const pending = all.filter((f) => f.review_status === 'PENDING').length;
   const connectors = listConnectors();
 
-  const isWeak = (f: Finding) => f.review_status === 'PENDING' && f.match_status === 'LOW_CONFIDENCE';
+  const isScreen = (f: Finding) => f.result_type === 'SANCTIONS_SCREEN' || f.result_type === 'PEP_SCREEN';
+  const screenHits = (f: Finding) => Number((f.data as { hits?: number } | null)?.hits ?? 0);
+  // Weak: a name-only match, or a screen whose listed people all score as someone else (still left for a reviewer to clear).
+  const isWeak = (f: Finding) => f.review_status === 'PENDING' && (f.match_status === 'LOW_CONFIDENCE' || (isScreen(f) && screenHits(f) > 0 && f.match_status === 'NOT_A_MATCH'));
   const renderFinding = (f: Finding) => {
     const data = (f.data ?? {}) as Record<string, unknown>;
     const reasons = (f.match_reasons as { reasons?: string[]; gaps?: string[] }) ?? {};
@@ -52,7 +55,13 @@ export default async function ExternalPage({ params, searchParams }: { params: P
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5">
               <Badge tone="neutral">{RESULT_TYPE_LABEL[f.result_type as ResultType] ?? f.result_type}</Badge>
-              <EntityMatchBadge status={f.match_status} score={f.match_score} />
+              {isScreen(f) && screenHits(f) === 0 ? (
+                <Badge tone="good" title="The screen ran and found no listed person to compare">
+                  CLEAR
+                </Badge>
+              ) : (
+                <EntityMatchBadge status={f.match_status} score={f.match_score} />
+              )}
               <Badge tone="muted" title={TIER_LABEL[f.tier as SourceTier]}>
                 Tier {f.tier}
               </Badge>
@@ -165,7 +174,7 @@ export default async function ExternalPage({ params, searchParams }: { params: P
             {weak.length ? (
               <details className="mt-3 rounded-lg border border-white/[0.05] p-2">
                 <summary className="cursor-pointer text-xs text-ink-400">
-                  {weak.length} weaker match{weak.length === 1 ? '' : 'es'} - probably not this client (little or nothing beyond the name agrees)
+                  {weak.length} weaker match{weak.length === 1 ? '' : 'es'} - probably not this client (little or nothing beyond the name agrees) - review and reject to clear
                 </summary>
                 <ul className="mt-2 space-y-3 opacity-80">{weak.map(renderFinding)}</ul>
               </details>

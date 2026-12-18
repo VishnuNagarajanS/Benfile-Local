@@ -7,7 +7,7 @@
  * human review -> Client 360 updated only after review.
  */
 import type { CanonicalProfile } from '@/lib/canonical/types';
-import { requiresHumanReview, resolveEntity, type MatchResult, type SubjectIdentity } from '@/lib/engines/entity-resolution';
+import { requiresHumanReview, resolveEntity, type MatchResult, type MatchStatus, type SubjectIdentity } from '@/lib/engines/entity-resolution';
 import { classifyMedia } from '@/lib/engines/media';
 import { composeRegistry, disabledSandboxes } from './live';
 import { SANDBOX_CONNECTORS } from './sandbox-connectors';
@@ -138,7 +138,8 @@ export async function runExternalSearch(
     const text = `${f.title} ${f.excerpt ?? ''}`;
     const media = f.resultType === 'NEWS' || f.resultType === 'WEB_MENTION' ? classifyMedia(text, c.tier) : null;
     const legal = f.resultType === 'LEGAL_RECORD';
-    const severity: ResolvedFinding['severity'] = media ? media.severity : legal ? 'MEDIUM' : f.resultType === 'SANCTIONS_SCREEN' || f.resultType === 'PEP_SCREEN' ? ((f.data.hits as number) > 0 ? 'HIGH' : 'INFO') : 'INFO';
+    const screen = f.resultType === 'SANCTIONS_SCREEN' || f.resultType === 'PEP_SCREEN';
+    const severity: ResolvedFinding['severity'] = media ? media.severity : legal ? 'MEDIUM' : screen ? screenSeverity((f.data.hits as number) ?? 0, match.status) : 'INFO';
     findings.push({
       ...f,
       connectorKey: c.key,
@@ -168,4 +169,15 @@ export async function runExternalSearch(
   summary.lowConfidence = findings.filter((f) => f.match.status === 'LOW_CONFIDENCE').length;
   summary.droppedNotAMatch = droppedRecords.length;
   return { subject, connectorsRun, connectorsSkipped, findings, droppedRecords, summary };
+}
+
+/**
+ * A screen hit is only as serious as its match to the client: a listed person who scores as someone
+ * else is noted (LOW) for the reviewer to clear, not raised as a HIGH risk.
+ */
+export function screenSeverity(hits: number, status: MatchStatus): ResolvedFinding['severity'] {
+  if (!hits) return 'INFO';
+  if (status === 'NOT_A_MATCH') return 'LOW';
+  if (status === 'LOW_CONFIDENCE') return 'MEDIUM';
+  return 'HIGH';
 }

@@ -323,7 +323,7 @@ export async function runExternalIntelligence(form: FormData): Promise<ActionRes
     const { data: search, error: sErr } = await db.from('external_searches').insert({ client_id: clientId, consent_id: consent.id, purpose, connectors: result.connectorsRun, requested_by: staff.userId, completed_at: new Date().toISOString(), summary: { ...result.summary, skipped: result.connectorsSkipped } }).select('id').single();
     if (sErr) throw new Error(sErr.message);
     // Re-runs: findings still PENDING are re-scored with the latest matching details; reviewed findings are never touched.
-    const { data: existingRows } = await db.from('external_findings').select('id,connector_key,record_id,review_status').eq('client_id', clientId);
+    const { data: existingRows } = await db.from('external_findings').select('id,connector_key,record_id,result_type,review_status').eq('client_id', clientId);
     const existing = new Map((existingRows ?? []).map((r) => [`${r.connector_key}:${r.record_id}`, r]));
     let added = 0;
     let rescored = 0;
@@ -353,8 +353,17 @@ export async function runExternalIntelligence(form: FormData): Promise<ActionRes
       const { error } = await db.from('external_findings').update({ review_status: 'SUPERSEDED', match_status: 'NOT_A_MATCH', review_note: 'Retired automatically - the latest search scored this record as not about this client.', reviewed_by: staff.userId, reviewed_at: new Date().toISOString() }).eq('id', prev.id);
       if (!error) notAMatch++;
     }
+    // A sanctions / PEP screen is a snapshot: the latest run's screen replaces earlier unreviewed ones from the same source.
+    let olderScreens = 0;
+    const latestScreens = new Set(result.findings.filter((f) => f.resultType === 'SANCTIONS_SCREEN' || f.resultType === 'PEP_SCREEN').map((f) => `${f.connectorKey}:${f.resultType}:${f.recordId}`));
+    const screenSources = new Set([...latestScreens].map((k) => k.split(':').slice(0, 2).join(':')));
+    for (const r of existingRows ?? []) {
+      if (r.review_status !== 'PENDING' || !screenSources.has(`${r.connector_key}:${r.result_type}`) || latestScreens.has(`${r.connector_key}:${r.result_type}:${r.record_id}`)) continue;
+      const { error } = await db.from('external_findings').update({ review_status: 'SUPERSEDED', review_note: 'Replaced by a newer screen from the same source.', reviewed_by: staff.userId, reviewed_at: new Date().toISOString() }).eq('id', r.id);
+      if (!error) olderScreens++;
+    }
     await db.from('refresh_schedules').upsert({ client_id: clientId, last_checked_at: new Date().toISOString(), next_permitted_at: new Date(Date.now() + 90 * 86_400_000).toISOString(), sources_checked: result.connectorsRun, authorized_until: consent.expires_at, consent_id: consent.id, updated_at: new Date().toISOString() });
-    await audit(db, { action: 'external.search', clientId, entityTable: 'external_searches', entityId: search.id, details: { purpose, connectors: result.connectorsRun, findings: result.findings.length, added, rescored, droppedNotAMatch: result.droppedRecords.length, retiredNotAMatch: notAMatch, skipped: result.connectorsSkipped, matchingDetails: { employer: !!formDetails.employer, occupation: !!formDetails.occupation, city: !!formDetails.city, dob: !!formDetails.dob, profiles: formDetails.profiles.length }, subjectFromRun: !!client.latest_run_id } });
+    await audit(db, { action: 'external.search', clientId, entityTable: 'external_searches', entityId: search.id, details: { purpose, connectors: result.connectorsRun, findings: result.findings.length, added, rescored, droppedNotAMatch: result.droppedRecords.length, retiredNotAMatch: notAMatch, retiredOlderScreens: olderScreens, skipped: result.connectorsSkipped, matchingDetails: { employer: !!formDetails.employer, occupation: !!formDetails.occupation, city: !!formDetails.city, dob: !!formDetails.dob, profiles: formDetails.profiles.length }, subjectFromRun: !!client.latest_run_id } });
     await db.from('intelligence_events').insert({ client_id: clientId, event_type: 'EXTERNAL_SEARCH', title: `External intelligence search run (${result.findings.length} findings)`, detail: `Connectors: ${result.connectorsRun.join(', ')}${result.connectorsSkipped.length ? `; skipped: ${result.connectorsSkipped.map((s) => s.key).join(', ')}` : ''}`, source_key: 'EXTERNAL', actor_id: staff.userId });
     revalidate(clientId);
     return `${result.findings.length} findings retrieved (${added} new, ${rescored} re-scored with the latest matching details${superseded ? `, ${superseded} sandbox record${superseded === 1 ? '' : 's'} retired` : ''}). ${result.droppedRecords.length ? `${result.droppedRecords.length} result${result.droppedRecords.length === 1 ? '' : 's'} about other people left out${notAMatch ? ` (${notAMatch} earlier one${notAMatch === 1 ? '' : 's'} retired)` : ''}. ` : ''}${result.summary.reviewRequired} require human review.`;

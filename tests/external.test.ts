@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import sample from '../fixtures/india-composite-sample.json';
 import { indiaKycCompositeAdapter } from '@/lib/providers/india-kyc-composite';
-import { buildSubject, registerConnector, resetConnectorRegistry, runExternalSearch } from '@/lib/external/orchestrator';
+import { buildSubject, registerConnector, resetConnectorRegistry, runExternalSearch, screenSeverity } from '@/lib/external/orchestrator';
 import { compareTimeline } from '@/lib/external/timeline';
 
 const NOW = new Date('2026-09-06T00:00:00Z');
@@ -68,13 +68,18 @@ describe('weak-match filtering', () => {
           finding('other-person', 'WEB_MENTION', { name: 'Priya Sharma' }),
           finding('nothing-shown', 'WEB_MENTION', { name: null }),
           finding('sanctions-screen', 'SANCTIONS_SCREEN', { name: 'Someone Else' }, { hits: 0 }),
+          finding('pep-screen', 'PEP_SCREEN', { name: 'S. Nagarajan' }, { hits: 1 }),
         ];
       },
     });
   });
   it('leaves out records that are not this person but keeps screening outcomes', async () => {
     const r = await runExternalSearch(subject, { purpose: 'KYC', consentSources: ['ALL'], connectorKeys: ['weak-test'], now: NOW });
-    expect(r.findings.map((f) => f.recordId).sort()).toEqual(['same-name', 'sanctions-screen']);
+    expect(r.findings.map((f) => f.recordId).sort()).toEqual(['pep-screen', 'same-name', 'sanctions-screen']);
+    const pep = r.findings.find((f) => f.recordId === 'pep-screen')!;
+    expect(pep.match.status).toBe('NOT_A_MATCH');
+    expect(pep.severity).toBe('LOW');
+    expect(pep.humanReviewRequired).toBe(true);
     expect(r.droppedRecords.sort()).toEqual(['weak-test:nothing-shown', 'weak-test:other-person']);
     expect(r.summary.droppedNotAMatch).toBe(2);
     expect(r.findings.find((f) => f.recordId === 'same-name')!.match.status).toBe('LOW_CONFIDENCE');
@@ -82,6 +87,16 @@ describe('weak-match filtering', () => {
   it('reports sources whose sandbox is off', async () => {
     const r = await runExternalSearch(subject, { purpose: 'KYC', consentSources: ['ALL'], now: NOW });
     expect(r.connectorsSkipped.find((s) => s.key === 'media-sandbox')?.reason).toMatch(/sandbox data is off/);
+  });
+});
+
+describe('screen severity', () => {
+  it('raises a screen hit only as far as its match to the client', () => {
+    expect(screenSeverity(0, 'CONFIRMED')).toBe('INFO');
+    expect(screenSeverity(1, 'NOT_A_MATCH')).toBe('LOW');
+    expect(screenSeverity(2, 'LOW_CONFIDENCE')).toBe('MEDIUM');
+    expect(screenSeverity(1, 'POSSIBLE_MATCH')).toBe('HIGH');
+    expect(screenSeverity(1, 'CONFIRMED')).toBe('HIGH');
   });
 });
 
