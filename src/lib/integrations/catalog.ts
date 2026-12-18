@@ -55,6 +55,8 @@ export interface IntegrationEntry {
   implementation: Implementation;
   /** Environment variables that must all be set for LIVE operation. */
   envVars: string[];
+  /** Optional alternative set: the entry is also configured when all of these are set. */
+  altEnvVars?: string[];
   /** Connector / adapter key in code when implementation is LIVE_CONNECTOR. */
   connectorKey?: string;
   /** Sandbox connector this live integration supersedes when configured. */
@@ -91,7 +93,7 @@ export const INTEGRATION_CATALOG: IntegrationEntry[] = [
   { id: '1.6', category: 'KYC_IDENTITY', name: 'Bank Account Verification (KYC)', provider: 'Setu', purpose: 'Penny-drop account verification during KYC.', module: 'VERIFICATION_INGEST', implementation: 'LIVE_CLIENT', envVars: E.setu('BAV'), docsUrl: 'https://docs.setu.co/data/bav/penny-drop/api-integration/sync', sandbox: 'https://dg-sandbox.setu.co' },
   { id: '1.7', category: 'KYC_IDENTITY', name: 'Mobile Verification', provider: 'HyperVerge', purpose: 'Mobile-number account detection and identity signals.', module: 'VERIFICATION_INGEST', implementation: 'LIVE_CLIENT', envVars: E.hyperverge, endpoint: 'POST https://ind-thomas.hyperverge.co/v1/mobileLookup', docsUrl: 'https://documentation.hyperverge.co/api-reference/', sandbox: 'Provider onboarding.' },
   { id: '1.8', category: 'KYC_IDENTITY', name: 'Email OTP Verification', provider: 'MSG91', purpose: 'Email ownership via OTP (client portal).', module: 'CLIENT_PORTAL', implementation: 'LIVE_CLIENT', envVars: ['MSG91_AUTHKEY'], docsUrl: 'https://docs.msg91.com/otp-widget', sandbox: 'Provider account required.' },
-  { id: '1.9', category: 'KYC_IDENTITY', name: 'Address Verification', provider: 'Mappls', purpose: 'Geographic validity and consistency of a declared address.', module: 'VERIFICATION_INGEST', implementation: 'LIVE_CLIENT', envVars: ['MAPPLS_CLIENT_ID', 'MAPPLS_CLIENT_SECRET'], docsUrl: 'https://developer.mappls.com/documentation/sdk/rest-apis/mappls-reserved-apis/mappls-location-verification-api/readme', sandbox: 'Requires Mappls account.' },
+  { id: '1.9', category: 'KYC_IDENTITY', name: 'Address Verification', provider: 'Mappls', purpose: 'Geographic validity and consistency of a declared address.', module: 'VERIFICATION_INGEST', implementation: 'LIVE_CLIENT', envVars: ['MAPPLS_CLIENT_ID', 'MAPPLS_CLIENT_SECRET'], altEnvVars: ['MAPPLS_REST_KEY'], docsUrl: 'https://developer.mappls.com/documentation/sdk/rest-apis/mappls-reserved-apis/mappls-location-verification-api/readme', sandbox: 'Requires Mappls account.' },
 
   /* ---------------- 2. Banking & Financial ---------------- */
   { id: '2.1', category: 'BANKING_FINANCIAL', name: 'Bank Account Verification', provider: 'Setu', purpose: 'Penny drop: verification status, account-holder name, reference.', module: 'VERIFICATION_INGEST', implementation: 'LIVE_CLIENT', envVars: E.setu('BAV'), endpoint: 'POST /api/verify/ban (sync), POST /api/verify/ban/async', docsUrl: 'https://docs.setu.co/data/bav/penny-drop/quickstart', sandbox: 'https://dg-sandbox.setu.co' },
@@ -181,9 +183,10 @@ export const INTEGRATION_CATALOG: IntegrationEntry[] = [
 
 export type Env = Record<string, string | undefined>;
 
-/** True when every env var the entry needs is present and non-empty. */
+/** True when every env var the entry needs (or every var of its alternative set) is present and non-empty. */
 export function isConfigured(entry: IntegrationEntry, env: Env = process.env): boolean {
-  return entry.envVars.length > 0 && entry.envVars.every((k) => !!env[k]?.trim());
+  const all = (keys: string[] | undefined) => !!keys?.length && keys.every((k) => !!env[k]?.trim());
+  return all(entry.envVars) || all(entry.altEnvVars);
 }
 
 export function integrationStatus(entry: IntegrationEntry, env: Env = process.env): IntegrationStatus {

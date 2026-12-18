@@ -93,6 +93,12 @@ export function IntegrationsPanel() {
                               {env[k]?.trim() ? '+' : '-'} {k}
                             </div>
                           ))}
+                          {e.altEnvVars?.length ? <div className="text-ink-500">or</div> : null}
+                          {e.altEnvVars?.map((k) => (
+                            <div key={k} className={env[k]?.trim() ? 'text-emerald-300' : 'text-ink-500'}>
+                              {env[k]?.trim() ? '+' : '-'} {k}
+                            </div>
+                          ))}
                         </td>
                         <td className="text-xs">
                           <a href={e.docsUrl} target="_blank" rel="noreferrer noopener" className="text-gold-300 hover:underline">

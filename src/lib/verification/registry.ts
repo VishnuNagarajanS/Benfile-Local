@@ -14,7 +14,7 @@ export const VERIFICATION_PROVIDERS: VerificationProvider[] = [setuBavProvider, 
 export const ALL_CHECKS: CheckKey[] = ['PAN', 'MOBILE', 'BANK_ACCOUNT', 'ADDRESS', 'EMPLOYMENT', 'GST', 'CREDIT_REPORT', 'DOCUMENT_OCR'];
 
 export function configuredProviders(env: Env = process.env): VerificationProvider[] {
-  return VERIFICATION_PROVIDERS.filter((p) => envSet(env, ...p.envVars));
+  return VERIFICATION_PROVIDERS.filter((p) => envSet(env, ...p.envVars) || (!!p.altEnvVars?.length && envSet(env, ...p.altEnvVars)));
 }
 
 export function providerFor(check: CheckKey, env: Env = process.env, key?: string | null): VerificationProvider | null {

@@ -78,6 +78,8 @@ export interface VerificationProvider {
   catalogIds: string[];
   /** All must be set for the provider to be live. */
   envVars: string[];
+  /** Optional alternative set: the provider is also live when all of these are set. */
+  altEnvVars?: string[];
   checks: CheckKey[];
   /** Which inputs a check needs; used to explain why a check cannot run yet. */
   requires(check: CheckKey): Array<keyof VerificationInputs>;
