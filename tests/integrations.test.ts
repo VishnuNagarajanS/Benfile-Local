@@ -8,6 +8,8 @@ import { composeRegistry, configuredFactories, disabledSandboxes, LIVE_CONNECTOR
 import { SANDBOX_CONNECTORS } from '@/lib/external/sandbox-connectors';
 import { braveNewsConnector, braveWebConnector, buildQuery } from '@/lib/external/live/brave';
 import { candidateFromText } from '@/lib/external/live/text-candidate';
+import { normalizeText, subjectTextMatcher } from '@/lib/external/live/text-match';
+import { resolveEntity } from '@/lib/engines/entity-resolution';
 import { complyAdvantageConnector, parseHits } from '@/lib/external/live/complyadvantage';
 import { eCourtsConnector, parseCases } from '@/lib/external/live/ecourts';
 import { attestrConnector, isoDate, parseAutocomplete } from '@/lib/external/live/attestr';
@@ -238,7 +240,7 @@ describe('Brave connectors', () => {
     expect(buildQuery({ ...subject, fullName: null })).toBeNull();
   });
   it('maps web results to WEB_MENTION findings', async () => {
-    const { fetchImpl, calls } = fakeFetch(() => ({ body: { web: { results: [{ title: 'Profile page', url: 'https://example.org/p', description: 'About the person', page_age: '2026-01-05T00:00:00Z', profile: { name: 'Example' } }, { title: 'no url' }] } } }));
+    const { fetchImpl, calls } = fakeFetch(() => ({ body: { web: { results: [{ title: `${subject.fullName} - profile page`, url: 'https://example.org/p', description: 'About the person', page_age: '2026-01-05T00:00:00Z', profile: { name: 'Example' } }, { title: 'no url' }] } } }));
     const f = await braveWebConnector({ apiKey: 'k', fetchImpl }).searchPerson!(subject, ctx);
     expect(f).toHaveLength(1);
     expect(f[0].resultType).toBe('WEB_MENTION');
@@ -248,27 +250,34 @@ describe('Brave connectors', () => {
     expect((calls[0].init.headers as Record<string, string>)['x-subscription-token']).toBe('k');
   });
   it('maps news results to NEWS findings', async () => {
-    const { fetchImpl } = fakeFetch(() => ({ body: { results: [{ title: 'Company raises funds', url: 'https://news.example.com/a', description: 'Funding round', age: '2026-03-01', meta_url: { hostname: 'news.example.com' } }] } }));
+    const { fetchImpl } = fakeFetch(() => ({ body: { results: [{ title: 'Company raises funds', url: 'https://news.example.com/a', description: `Funding round led by ${subject.fullName}`, age: '2026-03-01', meta_url: { hostname: 'news.example.com' } }] } }));
     const f = await braveNewsConnector({ apiKey: 'k', fetchImpl }).searchMedia!(subject, ctx);
     expect(f[0].resultType).toBe('NEWS');
     expect(f[0].sourceName).toBe('news.example.com');
     expect(f[0].category).toBe('MEDIA');
   });
-  it('scores only what the result text shows, never the searched name', async () => {
-    const employer = subject.employers[0];
-    const { fetchImpl } = fakeFetch(() => ({
-      body: {
-        web: {
-          results: [
-            { title: `${subject.fullName} - ${employer}`, url: 'https://example.org/a', description: 'Team page' },
-            { title: 'Unrelated page', url: 'https://example.org/b', description: 'Nothing about the client here' },
-          ],
-        },
-      },
-    }));
-    const f = await braveWebConnector({ apiKey: 'k', fetchImpl }).searchPerson!(subject, ctx);
-    expect(f[0].candidate).toMatchObject({ name: subject.fullName, employer });
-    expect(f[1].candidate).toMatchObject({ name: null, employer: null, city: null });
+  it('scores each result from its own text and drops results that never name the person', async () => {
+    const tata = { ...subject, fullName: 'Ratan Tata', employers: ['Tata Group'], cities: ['Mumbai'], occupation: 'Industrialist', dob: null };
+    const results = [
+      { title: 'Ratan Tata led the Tata Group from Bombay House in Mumbai', url: 'https://a.example/1', description: 'Industrialist Ratan Naval Tata ...' },
+      { title: 'Ratan N Tata remembered', url: 'https://a.example/2', description: 'A profile.' },
+      { title: 'Sir Ratan Tata Trust changes trustees', url: 'https://a.example/3', description: 'The Sir Ratan Tata Trust holds a stake in Tata Sons.' },
+      { title: 'Tata Sons board meets', url: 'https://a.example/4', description: 'No individual named.' },
+      { title: "Jimmy Tata, Ratan Tata's younger brother, backs the listing", url: 'https://a.example/5', description: 'Jimmy Naval Tata is the younger brother of the late Ratan Tata.' },
+    ];
+    const { fetchImpl } = fakeFetch(() => ({ body: { results } }));
+    const f = await braveNewsConnector({ apiKey: 'k', fetchImpl }).searchMedia!(tata, ctx);
+    expect(f.map((x) => x.url)).toEqual(['https://a.example/1', 'https://a.example/2']);
+    const [full, nameOnly] = f.map((x) => resolveEntity(tata, x.candidate).score);
+    expect(full).toBeGreaterThan(nameOnly);
+    expect(f[0].data.textMatched).toEqual(['name', 'employer: Tata Group', 'city: Mumbai', 'occupation: Industrialist']);
+    expect(f[1].data.textMatched).toEqual(['name']);
+  });
+  it('never counts the surname inside the name as the employer, and knows former city names', () => {
+    const m = subjectTextMatcher({ ...subject, fullName: 'Ratan Tata', employers: ['Tata Group'], cities: ['Mumbai'], occupation: null, dob: null });
+    expect(m.match('Ratan Tata visits', 'No company named').candidate.employer).toBeUndefined();
+    expect(m.match('Ratan Tata visits Bombay', null).candidate.city).toBe('Mumbai');
+    expect(normalizeText('Tom &amp; <b>Jerry</b>&#39;s')).toBe('TOM JERRY S');
   });
 });
 

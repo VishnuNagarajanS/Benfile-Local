@@ -103,6 +103,13 @@ export function normalizeCity(v: string | null | undefined): string {
   return CITY_ALIASES[n] ?? n;
 }
 
+/** Every normalised spelling of a city (current name plus former names), e.g. MUMBAI + BOMBAY. */
+export function cityVariants(v: string | null | undefined): string[] {
+  const canonical = normalizeCity(v);
+  if (!canonical) return [];
+  return [canonical, ...Object.keys(CITY_ALIASES).filter((k) => CITY_ALIASES[k] === canonical)];
+}
+
 export function normalizeState(v: string | null | undefined): string {
   return normalizeName(v);
 }
