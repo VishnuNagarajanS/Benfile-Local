@@ -6,11 +6,16 @@
  * subject's name plus one corroborating attribute (employer or city) so that
  * common names do not flood the review queue. Nothing sensitive (PAN, phone,
  * e-mail, DOB) is ever sent to a search engine.
+ *
+ * A result only counts for what its own title + snippet say (see text-match):
+ * the match score comes from the text, and results that never name the subject
+ * as a person are dropped instead of filling the review queue.
  */
 import { createHash } from 'node:crypto';
 import type { SubjectIdentity } from '@/lib/engines/entity-resolution';
 import { asArray, asRecord, asString, httpRequest, pick, setRateLimit } from '@/lib/integrations/http';
 import type { ConnectorContext, ExternalConnector, RawFinding } from '../types';
+import { subjectTextMatcher, type SubjectTextMatcher } from './text-match';
 
 const WEB_URL = 'https://api.search.brave.com/res/v1/web/search';
 const NEWS_URL = 'https://api.search.brave.com/res/v1/news/search';
@@ -47,11 +52,13 @@ function hostOf(r: Record<string, unknown>, url: string | null): string {
   return asString(profile.name) ?? asString(meta.hostname) ?? (url ? new URL(url).hostname : 'web');
 }
 
-function toFinding(r: Record<string, unknown>, s: SubjectIdentity, kind: 'WEB_MENTION' | 'NEWS'): RawFinding | null {
+function toFinding(r: Record<string, unknown>, matcher: SubjectTextMatcher, query: string, kind: 'WEB_MENTION' | 'NEWS'): RawFinding | null {
   const url = pick(r, 'url');
   const title = pick(r, 'title');
   if (!url || !title) return null;
   const excerpt = pick(r, 'description', 'snippet');
+  const tm = matcher.match(title, excerpt);
+  if (!tm.nameAsPerson) return null;
   const host = hostOf(r, url);
   return {
     recordId: `${kind === 'NEWS' ? 'news' : 'web'}:${rid(url)}`,
@@ -61,8 +68,8 @@ function toFinding(r: Record<string, unknown>, s: SubjectIdentity, kind: 'WEB_ME
     url,
     publishedAt: publishedAt(r),
     sourceName: host,
-    candidate: { name: s.fullName, employer: s.employers[0] ?? null, city: s.cities[0] ?? null, website: host },
-    data: { host, language: asString(r.language), familyFriendly: r.family_friendly ?? null, query: buildQuery(s) },
+    candidate: { ...tm.candidate, website: host },
+    data: { host, language: asString(r.language), familyFriendly: r.family_friendly ?? null, query, textMatched: tm.matched },
     category: kind === 'NEWS' ? 'MEDIA' : 'WEB',
   };
 }
@@ -87,7 +94,8 @@ export function braveWebConnector(o: BraveOptions): ExternalConnector {
         fetchImpl: o.fetchImpl,
       });
       const results = asArray(asRecord(asRecord(res.data).web).results);
-      return results.map((r) => toFinding(asRecord(r), s, 'WEB_MENTION')).filter((f): f is RawFinding => !!f);
+      const matcher = subjectTextMatcher(s);
+      return results.map((r) => toFinding(asRecord(r), matcher, q, 'WEB_MENTION')).filter((f): f is RawFinding => !!f);
     },
   };
 }
@@ -108,11 +116,12 @@ export function braveNewsConnector(o: BraveOptions): ExternalConnector {
       const res = await httpRequest(o.newsUrl ?? NEWS_URL, {
         provider: 'brave',
         headers: { 'x-subscription-token': o.apiKey },
-        query: { q, count: Math.min(ctx.maxResults, 20), country: 'IN', search_lang: 'en', freshness: 'py' },
+        query: { q, count: Math.min(ctx.maxResults, 20), country: 'IN', search_lang: 'en', freshness: 'py', text_decorations: false },
         fetchImpl: o.fetchImpl,
       });
       const results = asArray(asRecord(res.data).results);
-      return results.map((r) => toFinding(asRecord(r), s, 'NEWS')).filter((f): f is RawFinding => !!f);
+      const matcher = subjectTextMatcher(s);
+      return results.map((r) => toFinding(asRecord(r), matcher, q, 'NEWS')).filter((f): f is RawFinding => !!f);
     },
   };
 }
