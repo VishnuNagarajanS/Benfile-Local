@@ -10,6 +10,9 @@ Written 12 Oct 2026 for relationship managers and analysts. Screens are named as
 
 Nothing is looked up before step 4. If they decline, the record simply stays empty.
 
+## How the person knows what to do
+The portal shows a **Your next step** card under the welcome, with one button that opens the right section: Part A consent → Part B consent → requested documents → DigiLocker / Aadhaar eKYC (skipped once completed) → optional My details → "Nothing needed from you right now". Optional sections (objectives, property, suitability, contact preferences) say *Optional*. So the message you send with the link only needs: "Open the link and follow Your next step."
+
 ## 2. Preliminary screening (Part A in force)
 1. Open the client → **External Intel**.
 2. "Matching details" is pre-filled from what they gave; add employer, cities (comma-separated, e.g. `Chennai, Kottayam`) and date of birth if you know them. Never type PAN, Aadhaar, phone or e-mail here.

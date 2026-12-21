@@ -4,6 +4,7 @@ import { portalSupabase } from '@/lib/db/browser';
 import { Logo } from '@/components/ui/logo';
 import { CONSENT_STAGES, CONSENT_TERMS_VERSION, stageStatuses, type ConsentStage } from '@/lib/portal/consent-stages';
 import { ProviderVerify, type PortalFlows } from './provider-verify';
+import { portalNextStep, type NextStep, type PortalSectionKey } from '@/lib/portal/next-step';
 import { ADDRESS_FIELDS, buildDeclarationPayload, CONTACT_FIELDS, declarationLabel, IDENTITY_FIELDS } from '@/lib/portal/declared-details';
 
 type Declaration = { id: string; kind: string; label: string; value: string; status: string; declaredAt: string };
@@ -68,9 +69,9 @@ async function sha256Hex(file: File) {
     .join('');
 }
 
-function Section({ title, hint, open, children }: { title: string; hint?: string; open?: boolean; children: ReactNode }) {
+function Section({ id, title, hint, open, children }: { id?: string; title: string; hint?: string; open?: boolean; children: ReactNode }) {
   return (
-    <details className="panel group" open={open}>
+    <details id={id ? `portal-${id}` : undefined} className="panel group scroll-mt-4" open={open}>
       <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
         <span>
           <span className="block text-sm font-semibold">{title}</span>
@@ -427,7 +428,31 @@ function DeclareDetailsForm({ token, declarations, onDone }: { token: string; de
   );
 }
 
-export function PortalApp({ token, flows }: { token: string; flows?: PortalFlows }) {
+/** Opens a portal section and brings it into view. */
+function goTo(section: PortalSectionKey) {
+  if (!section) return;
+  const el = document.getElementById(`portal-${section}`) as HTMLDetailsElement | null;
+  if (!el) return;
+  el.open = true;
+  el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function NextStepCard({ next }: { next: NextStep }) {
+  return (
+    <div className={`panel border-l-4 px-4 py-4 ${next.done ? 'border-l-verified' : 'border-l-gold-400'}`} role="status" aria-live="polite">
+      <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">{next.done ? 'All done' : 'Your next step'}</div>
+      <div className="mt-1 text-base font-semibold text-ink-100">{next.title}</div>
+      <p className="mt-1 text-sm leading-relaxed text-ink-200">{next.body}</p>
+      {next.action && (
+        <button type="button" className="btn btn-primary mt-3" onClick={() => goTo(next.section)}>
+          {next.action}
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function PortalApp({ token, flows, completedFlows = [] }: { token: string; flows?: PortalFlows; completedFlows?: string[] }) {
   const [ctx, setCtx] = useState<PortalContext | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'invalid' | 'error'>('loading');
   const [consentMsg, setConsentMsg] = useState<Msg | null>(null);
@@ -476,6 +501,15 @@ export function PortalApp({ token, flows }: { token: string; flows?: PortalFlows
   const active = ctx.consents.filter((c) => c.status === 'GRANTED' && (!c.expiresAt || new Date(c.expiresAt) > new Date()));
   const submissions = [...ctx.submissions].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const documents = [...ctx.documents].sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
+  const next = portalNextStep({
+    partA: stages.PRELIMINARY.granted,
+    partB: stages.FULL.granted,
+    lapsed: ctx.consents.some((c) => c.status === 'WITHDRAWN' || c.status === 'EXPIRED' || (c.status === 'GRANTED' && !!c.expiresAt && new Date(c.expiresAt) < new Date())),
+    documentsRequested: ctx.documentRequests.filter((r) => r.status === 'REQUESTED').length,
+    flows: { digilocker: !!flows?.digilocker, ekyc: !!flows?.ekyc, aa: !!flows?.aa },
+    completedFlows,
+    detailsShared: (ctx.declarations ?? []).length > 0,
+  });
 
   return (
     <div className="space-y-3">
@@ -497,7 +531,9 @@ export function PortalApp({ token, flows }: { token: string; flows?: PortalFlows
         </div>
       </Section>
 
-      <Section title={stages.PRELIMINARY.granted || stages.FULL.granted ? 'Consent' : 'Step 1 - Your consent'} hint={stages.FULL.granted ? 'Part B full verification in force' : stages.PRELIMINARY.granted ? 'Part A preliminary screening in force' : 'Please accept Part A before we can proceed'} open={!stages.PRELIMINARY.granted && !stages.FULL.granted}>
+      <NextStepCard next={next} />
+
+      <Section id="consent" title={stages.PRELIMINARY.granted || stages.FULL.granted ? 'Consent' : 'Step 1 - Your consent'} hint={stages.FULL.granted ? 'Part B full verification in force' : stages.PRELIMINARY.granted ? 'Part A preliminary screening in force' : 'Please accept Part A before we can proceed'} open={next.section === 'consent'}>
         <div className="space-y-4">
           {active.length > 0 && (
             <div className="space-y-2">
@@ -540,7 +576,7 @@ export function PortalApp({ token, flows }: { token: string; flows?: PortalFlows
         </div>
       </Section>
 
-      <Section title="Documents" hint={`${ctx.documentRequests.filter((r) => r.status === 'REQUESTED').length} awaiting upload`}>
+      <Section id="documents" open={next.section === 'documents'} title="Documents" hint={`${ctx.documentRequests.filter((r) => r.status === 'REQUESTED').length} awaiting upload`}>
         <div className="space-y-5">
           <div>
             <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-300">Requested from you</h3>
@@ -582,7 +618,7 @@ export function PortalApp({ token, flows }: { token: string; flows?: PortalFlows
         </div>
       </Section>
 
-      <Section title="My details" hint={ctx.consentStatus === 'GRANTED' ? `Optional - ${(ctx.declarations ?? []).length ? `${(ctx.declarations ?? []).length} on file` : 'share what you are comfortable with'}` : 'Available once Part A consent is recorded'}>
+      <Section id="details" open={next.section === 'details'} title="My details" hint={ctx.consentStatus === 'GRANTED' ? `Optional - ${(ctx.declarations ?? []).length ? `${(ctx.declarations ?? []).length} on file` : 'share what you are comfortable with'}` : 'Available once Part A consent is recorded'}>
         {ctx.consentStatus === 'GRANTED' ? (
           <DeclareDetailsForm token={token} declarations={ctx.declarations ?? []} onDone={load} />
         ) : (
@@ -591,7 +627,7 @@ export function PortalApp({ token, flows }: { token: string; flows?: PortalFlows
       </Section>
 
       {flows ? (
-        <Section title="Verify online" hint={stages.FULL.granted ? 'DigiLocker, Aadhaar eKYC, bank linking and e-mail' : stages.PRELIMINARY.granted ? 'E-mail now; more after Part B' : 'Available once consent is recorded'}>
+        <Section id="verify" open={next.section === 'verify'} title="Verify online" hint={stages.FULL.granted ? 'DigiLocker, Aadhaar eKYC, bank linking and e-mail' : stages.PRELIMINARY.granted ? 'E-mail now; more after Part B' : 'Available once consent is recorded'}>
           {stages.PRELIMINARY.granted || stages.FULL.granted ? (
             <ProviderVerify token={token} flows={flows} fullConsent={stages.FULL.granted} previewConsent={stages.PRELIMINARY.granted || stages.FULL.granted} onDone={load} />
           ) : (
@@ -612,7 +648,7 @@ export function PortalApp({ token, flows }: { token: string; flows?: PortalFlows
         </SubmitForm>
       </Section>
 
-      <Section title="Investment objectives" hint="What you want your money to do">
+      <Section title="Investment objectives" hint="Optional - what you want your money to do">
         <SubmitForm token={token} kind="OBJECTIVES" onDone={load}>
           <CheckGroup name="objectives" label="Your objectives (tick all that apply)" options={OBJECTIVES} />
           <Row>
@@ -630,7 +666,7 @@ export function PortalApp({ token, flows }: { token: string; flows?: PortalFlows
         </SubmitForm>
       </Section>
 
-      <Section title="Property requirements" hint="If you are looking for land or property">
+      <Section title="Property requirements" hint="Optional - only if you are looking for land or property">
         <SubmitForm token={token} kind="PROPERTY_REQUIREMENTS" onDone={load}>
           <Row>
             <Select name="purpose" label="Purpose" required options={[['SELF_USE', 'For my own use'], ['INVESTMENT', 'Investment'], ['BOTH', 'Both']]} />
@@ -646,7 +682,7 @@ export function PortalApp({ token, flows }: { token: string; flows?: PortalFlows
         </SubmitForm>
       </Section>
 
-      <Section title="Suitability questionnaire" hint="Helps us recommend only what fits you">
+      <Section title="Suitability questionnaire" hint="Optional - helps us recommend only what fits you">
         <SubmitForm token={token} kind="SUITABILITY" onDone={load}>
           <Row>
             <Select name="risk_tolerance" label="Attitude to risk" options={RISK} required />
@@ -661,7 +697,7 @@ export function PortalApp({ token, flows }: { token: string; flows?: PortalFlows
         </SubmitForm>
       </Section>
 
-      <Section title="Contact preferences" hint="How and when you would like to hear from us">
+      <Section title="Contact preferences" hint="Optional - how and when you would like to hear from us">
         <SubmitForm token={token} kind="CONTACT_PREFERENCES" onDone={load}>
           <Row>
             <Select name="channel" label="Preferred way to reach you" required options={[['PHONE', 'Phone call'], ['WHATSAPP', 'WhatsApp'], ['EMAIL', 'E-mail'], ['VIDEO', 'Video call'], ['IN_PERSON', 'In person']]} />
