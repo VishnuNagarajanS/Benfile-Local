@@ -342,6 +342,18 @@ describe('Decentro', () => {
     expect((f.documents as any).pan).toMatchObject({ number: 'ABCDE1234F', status: 'VALID', name_match: true, dob_match: false });
   });
 
+  it('PAN: when PAN_COMPARE source is down (422), falls back to the basic PAN check and matches the name locally', async () => {
+    const { fetchImpl, calls } = fakeFetch((_u, init) =>
+      JSON.parse(String(init?.body)).document_type === 'PAN_COMPARE'
+        ? { status: 422, body: { status: 'FAILURE', responseKey: 'error_provider_error' } }
+        : { body: { status: 'SUCCESS', kycResult: { idNumber: 'ABCPE1234F', idStatus: 'VALID', category: 'INDIVIDUAL OR PERSON', name: 'KUMAR A' }, decentroTxnId: 'T2' } },
+    );
+    const f = await decentroProvider.run('PAN', { ...EMPTY, pan: 'ABCPE1234F', fullName: 'A. Kumar' }, ctx(env, fetchImpl));
+    expect(calls.map((c) => body(c.init).document_type)).toEqual(['PAN_COMPARE', 'PAN']);
+    expect(body(calls[1].init).name).toBeUndefined();
+    expect((f.documents as any).pan).toMatchObject({ status: 'VALID', name_match: true, name_on_pan: 'KUMAR A', dob_match: null });
+  });
+
   it('production host when DECENTRO_ENV=production; GSTIN parsed', async () => {
     const { fetchImpl, calls } = fakeFetch(() => ({ body: { status: 'SUCCESS', kycResult: { gstin: '33ABCDE1234F1Z5', legalName: 'ABC PRIVATE LIMITED', tradeName: 'ABC', gstnStatus: 'Active', constitutionOfBusiness: 'Private Limited Company', registrationDate: '04/09/2020', stateJurisdiction: 'Tamil Nadu' } } }));
     const f = await decentroProvider.run('GST', { ...EMPTY, gstin: '33abcde1234f1z5' }, ctx({ ...env, DECENTRO_ENV: 'production' }, fetchImpl));
@@ -434,9 +446,10 @@ describe('Decentro', () => {
         ? { body: { status: 'SUCCESS', data: { aadhaarUid: 'xxxxxxxx1234', proofOfIdentity: { name: 'A Kumar', dob: '01-01-1990', gender: 'M' }, proofOfAddress: { house: '1', street: 'MG Road', vtc: 'Chennai', state: 'Tamil Nadu', pincode: '600001' } } } }
         : { body: { status: 'SUCCESS', data: [{ name: 'PAN Verification Record', doctype: 'PANCR', uri: 'in.gov.pan-PANCR-ABCDE1234F', issuer: 'Income Tax Department', date: '01-01-2020' }] } },
     );
-    const f = await fetchDecentroDigilocker(env, 'TXN1', NOW, fetchImpl);
-    expect(calls.map((c) => c.url.split('/').pop())).toEqual(['eaadhaar', 'issued_files']);
-    expect(body(calls[0].init).initial_decentro_transaction_id).toBe('TXN1');
+    const f = await fetchDecentroDigilocker(env, 'TXN1', NOW, fetchImpl, 'AUTH_CODE_1');
+    expect(calls.map((c) => c.url.split('/').pop())).toEqual(['code', 'eaadhaar', 'issued_files']);
+    expect(body(calls[0].init)).toMatchObject({ initial_decentro_transaction_id: 'TXN1', digilocker_code: 'AUTH_CODE_1', consent: true });
+    expect(body(calls[1].init).initial_decentro_transaction_id).toBe('TXN1');
     expect((f.documents as any).aadhaar).toMatchObject({ masked_number: 'XXXX-XXXX-1234', status: 'VERIFIED' });
     expect((f.documents as any).pan).toMatchObject({ number: 'ABCDE1234F', status: 'VERIFIED' });
     expect(f.personal).toMatchObject({ full_name: 'A Kumar', dob: '1990-01-01' });

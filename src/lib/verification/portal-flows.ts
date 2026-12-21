@@ -141,8 +141,9 @@ export async function completePortalFlow(db: Db, flow: Exclude<PortalFlow, 'msg9
   try {
     const now = new Date();
     if (flow === 'digilocker' && s.detail?.via === 'decentro') {
+      if (params.get('error')) throw new Error(`DigiLocker: ${params.get('error_description') ?? params.get('error')}`);
       if (!s.external_ref) throw new Error('Missing DigiLocker session id');
-      const fragment = await fetchDecentroDigilocker(env, s.external_ref, now);
+      const fragment = await fetchDecentroDigilocker(env, s.external_ref, now, undefined, params.get('code'));
       await recordFragment(db, { clientId: s.client_id, fragment, providerName: 'DigiLocker (Decentro)', label: 'DigiLocker - client consented', actorId: null, now });
       await finish(db, s.id, 'COMPLETED', undefined, { detail: { ...s.detail, documents: (fragment.digilocker as Record<string, unknown>).issued_doctypes } });
     } else if (flow === 'digilocker') {

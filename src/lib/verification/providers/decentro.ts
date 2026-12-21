@@ -50,19 +50,30 @@ const ref = (ctx: { reference: string }, suffix: string) => `${ctx.reference}-${
 
 /* ------------------------------ PAN ------------------------------ */
 
-export function parsePan(data: unknown, pan: string, now: Date): CompositeFragment {
+/** Same words in any order, ignoring case, dots and extra spaces ("ESWARAN NALLUSAMY" = "Nallusamy Eswaran"). */
+export function sameName(a: string | null | undefined, b: string | null | undefined): boolean | null {
+  const words = (v: string | null | undefined) => (v ?? '').toUpperCase().replace(/[^A-Z ]+/g, ' ').split(/\s+/).filter(Boolean).sort().join(' ');
+  const x = words(a), y = words(b);
+  return x && y ? x === y : null;
+}
+
+/** PAN_COMPARE gives nameMatching/dobMatching; the basic PAN check gives the name on the PAN, compared here with the name we hold. */
+export function parsePan(data: unknown, pan: string, now: Date, expectedName?: string | null): CompositeFragment {
   const r = asRecord(data);
   const k = asRecord(r.kycResult);
   const ok = asString(r.status)?.toUpperCase() === 'SUCCESS';
   const idStatus = asString(k.idStatus);
+  const nameOnPan = asString(k.name);
   return {
     documents: {
       pan: {
         number: pan.toUpperCase(),
         status: !ok ? 'NOT_VERIFIED' : idStatus && /VALID/i.test(idStatus) && !/INVALID/i.test(idStatus) ? 'VALID' : (idStatus?.toUpperCase() ?? 'UNKNOWN'),
         id_status: idStatus,
-        name_match: bool(k.nameMatching),
+        name_match: k.nameMatching !== undefined ? bool(k.nameMatching) : sameName(nameOnPan, expectedName),
         dob_match: bool(k.dobMatching),
+        ...(nameOnPan ? { name_on_pan: nameOnPan } : {}),
+        ...(asString(k.category) ? { category: asString(k.category) } : {}),
         source: 'PAN',
         reference: asString(r.decentroTxnId),
         last_updated: now.toISOString(),
@@ -264,10 +275,13 @@ export function parseDecentroEAadhaar(data: unknown) {
   };
 }
 
-/** After the redirect: fetch e-Aadhaar and the issued-documents list, and build the composite fragment. */
-export async function fetchDecentroDigilocker(env: Env, txnId: string, now: Date, fetchImpl?: typeof fetch): Promise<CompositeFragment> {
+/** After the redirect: exchange the DigiLocker code (when present), then fetch e-Aadhaar and issued documents. */
+export async function fetchDecentroDigilocker(env: Env, txnId: string, now: Date, fetchImpl?: typeof fetch, code?: string | null): Promise<CompositeFragment> {
   const host = decentroHost(env);
   const body = (s: string) => ({ reference_id: `${txnId}-${s}-${Date.now().toString(36)}`.slice(0, 64), initial_decentro_transaction_id: txnId, consent: true, consent_purpose: CONSENT_PURPOSE });
+  if (code?.trim()) {
+    await httpRequest(`${host}/v2/kyc/digilocker/access_token/code`, { provider: 'decentro', headers: headers(env), body: { ...body('tok'), digilocker_code: code.trim() }, fetchImpl, retries: 0, timeoutMs: 30_000 });
+  }
   let aadhaar: ReturnType<typeof parseDecentroEAadhaar> | null = null;
   try {
     const res = await httpRequest(`${host}/v2/kyc/digilocker/eaadhaar`, { provider: 'decentro', headers: headers(env), body: body('aa'), fetchImpl, retries: 0, timeoutMs: 30_000 });
@@ -307,13 +321,22 @@ export const decentroProvider: VerificationProvider = {
     const h = headers(ctx.env);
 
     if (check === 'PAN') {
-      const res = await httpRequest(`${base}/kyc/public_registry/validate`, {
-        provider: 'decentro',
-        headers: h,
-        body: { reference_id: ref(ctx, 'pan'), document_type: 'PAN_COMPARE', id_number: inputs.pan!.toUpperCase(), name: inputs.fullName, dob: inputs.dob ?? undefined, consent: 'Y', consent_purpose: CONSENT_PURPOSE },
-        fetchImpl: ctx.fetchImpl,
-      });
-      return parsePan(res.data, inputs.pan!, ctx.now);
+      const pan = inputs.pan!.toUpperCase();
+      const call = (documentType: 'PAN_COMPARE' | 'PAN', tag: string) =>
+        httpRequest(`${base}/kyc/public_registry/validate`, {
+          provider: 'decentro',
+          headers: h,
+          body: { reference_id: ref(ctx, tag), document_type: documentType, id_number: pan, ...(documentType === 'PAN_COMPARE' ? { name: inputs.fullName, dob: inputs.dob ?? undefined } : {}), consent: 'Y', consent_purpose: CONSENT_PURPOSE },
+          fetchImpl: ctx.fetchImpl,
+          retries: 0,
+        });
+      try {
+        return parsePan((await call('PAN_COMPARE', 'pan')).data, pan, ctx.now, inputs.fullName);
+      } catch (e) {
+        // PAN_COMPARE's source is sometimes down (422 error_provider_error): fall back to the basic PAN check and match the name here
+        if (!(e instanceof HttpError) || e.status !== 422) throw e;
+        return parsePan((await call('PAN', 'pan2')).data, pan, ctx.now, inputs.fullName);
+      }
     }
 
     if (check === 'GST') {
