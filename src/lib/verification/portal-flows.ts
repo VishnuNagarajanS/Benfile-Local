@@ -18,6 +18,7 @@ import { recordFragment } from './runner';
 import { digilockerAuthorizeUrl, digilockerConfigured, digilockerFragment, eAadhaarXml, exchangeCode, issuedDocuments, parseEAadhaar, pkcePair } from './providers/digilocker';
 import { createAaConsent, createSetuEkyc, fetchSetuEkyc, getAaConsentStatus, setuAaConfigured, setuEkycConfigured } from './providers/setu';
 import { msg91Configured, verifyWidgetToken } from './providers/msg91';
+import { decentroConfigured, fetchDecentroDigilocker, startDecentroDigilocker } from './providers/decentro';
 import { tenDigitMobile } from './merge';
 
 export type PortalFlow = 'digilocker' | 'setu-ekyc' | 'setu-aa' | 'msg91-email';
@@ -30,8 +31,11 @@ export const FLOW_CONSENT: Record<PortalFlow, { source: string; fullOnly: boolea
   'msg91-email': { source: 'CONTACT', fullOnly: false },
 };
 
+/** DigiLocker runs through Decentro when its keys are set, otherwise directly through API Setu. */
+export const digilockerVia = (env: Env): 'decentro' | 'apisetu' | null => (decentroConfigured(env) ? 'decentro' : digilockerConfigured(env) ? 'apisetu' : null);
+
 export function flowConfigured(flow: PortalFlow, env: Env = process.env): boolean {
-  if (flow === 'digilocker') return digilockerConfigured(env);
+  if (flow === 'digilocker') return digilockerVia(env) !== null;
   if (flow === 'setu-ekyc') return setuEkycConfigured(env);
   if (flow === 'setu-aa') return setuAaConfigured(env);
   return msg91Configured(env);
@@ -65,8 +69,10 @@ async function assertConsent(db: Db, clientId: string, flow: PortalFlow) {
   }
 }
 
-export function callbackUrl(origin: string, flow: PortalFlow, state: string): string {
-  return `${origin.replace(/\/$/, '')}/api/connect/${flow}/callback${flow === 'digilocker' ? '' : `?state=${encodeURIComponent(state)}`}`;
+/** API Setu DigiLocker needs the exact registered redirect URI (state travels as an OAuth parameter); every other flow carries state in the URL. */
+export function callbackUrl(origin: string, flow: PortalFlow, state: string, env: Env = process.env): string {
+  const bare = flow === 'digilocker' && digilockerVia(env) === 'apisetu';
+  return `${origin.replace(/\/$/, '')}/api/connect/${flow}/callback${bare ? '' : `?state=${encodeURIComponent(state)}`}`;
 }
 
 /** Start a redirect flow. Returns the provider URL to send the browser to. */
@@ -78,13 +84,18 @@ export async function startPortalFlow(db: Db, o: { token: string; flow: Exclude<
   await assertConsent(db, clientId, o.flow);
 
   const state = randomBytes(24).toString('base64url');
-  const redirect = callbackUrl(o.origin, o.flow, state);
+  const redirect = callbackUrl(o.origin, o.flow, state, env);
   let url: string;
   let externalRef: string | null = null;
   let verifier: string | null = null;
   const detail: Record<string, unknown> = {};
 
-  if (o.flow === 'digilocker') {
+  if (o.flow === 'digilocker' && digilockerVia(env) === 'decentro') {
+    const r = await startDecentroDigilocker(env, { redirectUrl: redirect, reference: clientId });
+    externalRef = r.txnId;
+    url = r.url;
+    detail.via = 'decentro';
+  } else if (o.flow === 'digilocker') {
     const p = pkcePair();
     verifier = p.verifier;
     url = digilockerAuthorizeUrl(env, { redirectUri: redirect, state, challenge: p.challenge });
@@ -129,7 +140,13 @@ export async function completePortalFlow(db: Db, flow: Exclude<PortalFlow, 'msg9
   const s = await sessionByState(db, flow, params.get('state'));
   try {
     const now = new Date();
-    if (flow === 'digilocker') {
+    if (flow === 'digilocker' && s.detail?.via === 'decentro') {
+      if (params.get('error')) throw new Error(`DigiLocker: ${params.get('error_description') ?? params.get('error')}`);
+      if (!s.external_ref) throw new Error('Missing DigiLocker session id');
+      const fragment = await fetchDecentroDigilocker(env, s.external_ref, now, undefined, params.get('code'));
+      await recordFragment(db, { clientId: s.client_id, fragment, providerName: 'DigiLocker (Decentro)', label: 'DigiLocker - client consented', actorId: null, now });
+      await finish(db, s.id, 'COMPLETED', undefined, { detail: { ...s.detail, documents: (fragment.digilocker as Record<string, unknown>).issued_doctypes } });
+    } else if (flow === 'digilocker') {
       if (params.get('error')) throw new Error(`DigiLocker: ${params.get('error_description') ?? params.get('error')}`);
       const code = params.get('code');
       if (!code || !s.code_verifier) throw new Error('DigiLocker returned no authorisation code');

@@ -3,14 +3,15 @@
  * the first configured provider for a check is used unless the caller names one.
  */
 import type { Env } from '@/lib/integrations/catalog';
+import { decentroProvider } from './providers/decentro';
 import { hypervergeProvider } from './providers/hyperverge';
 import { indiconnectProvider } from './providers/indiconnect';
 import { mapplsProvider } from './providers/mappls';
 import { setuBavProvider } from './providers/setu';
-import { decentroProvider } from './providers/decentro';
 import { envSet, type CheckKey, type VerificationProvider } from './types';
 
-export const VERIFICATION_PROVIDERS: VerificationProvider[] = [setuBavProvider, hypervergeProvider, mapplsProvider, indiconnectProvider, decentroProvider];
+// Decentro first: one account covers PAN, bank, GST, credit and employment; the others are used when it is not set.
+export const VERIFICATION_PROVIDERS: VerificationProvider[] = [decentroProvider, setuBavProvider, hypervergeProvider, mapplsProvider, indiconnectProvider];
 
 export const ALL_CHECKS: CheckKey[] = ['PAN', 'MOBILE', 'BANK_ACCOUNT', 'ADDRESS', 'EMPLOYMENT', 'GST', 'CREDIT_REPORT', 'DOCUMENT_OCR'];
 
