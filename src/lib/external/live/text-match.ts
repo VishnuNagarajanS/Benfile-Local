@@ -88,27 +88,28 @@ export function subjectTextMatcher(s: SubjectIdentity): SubjectTextMatcher {
   // Prefix match so "Industrialist" also finds "industrialists".
   const occRe = occWord.length >= 4 ? new RegExp(`(?:^| )${esc(occWord)}`) : null;
 
+  /** True when the text names the subject as a person - not as a trust/company/road, not only as someone's relative. */
+  const namesPerson = (text: string): boolean => {
+    if (!nameRe) return false;
+    for (const m of text.matchAll(nameRe)) {
+      const start = m.index! + (m[0].startsWith(' ') ? 1 : 0);
+      const after = text.slice(m.index! + m[0].length).trimStart();
+      const next = after.split(' ', 1)[0];
+      if (ORG_SUFFIX.has(next) || KIN_AFTER.test(after) || KIN_BEFORE.test(text.slice(0, start))) continue;
+      return true;
+    }
+    return false;
+  };
+
   return {
     match(title, excerpt) {
       const text = normalizeText(`${title ?? ''} . ${excerpt ?? ''}`);
-      let nameAsPerson = false;
-      let rest = text;
-      if (nameRe) {
-        nameRe.lastIndex = 0;
-        for (const m of text.matchAll(nameRe)) {
-          const start = m.index! + (m[0].startsWith(' ') ? 1 : 0);
-          const after = text.slice(m.index! + m[0].length).trimStart();
-          const next = after.split(' ', 1)[0];
-          if (ORG_SUFFIX.has(next) || KIN_AFTER.test(after) || KIN_BEFORE.test(text.slice(0, start))) continue;
-          nameAsPerson = true;
-          break;
-        }
-        // Attributes are looked for outside the name itself, so "Tata" in "Ratan Tata" never counts as the employer.
-        rest = text.replace(nameRe, ' ');
-      }
+      const nameAsPerson = namesPerson(text);
+      const inTitle = nameAsPerson && namesPerson(normalizeText(title ?? ''));
+      const rest = nameRe ? text.replace(nameRe, ' ') : text;
       const matched: string[] = [];
-      const candidate: CandidateAttributes = { name: nameAsPerson ? s.fullName : null };
-      if (nameAsPerson) matched.push('name');
+      const candidate: CandidateAttributes = { name: nameAsPerson ? s.fullName : null, headlineSubject: inTitle };
+      if (nameAsPerson) matched.push(inTitle ? 'name (in headline)' : 'name');
       const emp = employerRes.find((x) => x.res.some((r) => r.test(rest)));
       if (emp) {
         candidate.employer = emp.employer;

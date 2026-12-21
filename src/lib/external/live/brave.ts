@@ -15,7 +15,42 @@ import { createHash } from 'node:crypto';
 import type { SubjectIdentity } from '@/lib/engines/entity-resolution';
 import { asArray, asRecord, asString, httpRequest, pick, setRateLimit } from '@/lib/integrations/http';
 import type { ConnectorContext, ExternalConnector, RawFinding } from '../types';
-import { subjectTextMatcher, type SubjectTextMatcher } from './text-match';
+import { normalizeText, subjectTextMatcher, type SubjectTextMatcher } from './text-match';
+
+const STOP = new Set(['THE', 'AND', 'FOR', 'WITH', 'FROM', 'THAT', 'THIS', 'ARE', 'WAS', 'HAS', 'HAVE', 'WILL', 'MAY', 'NEWS', 'LATEST', 'SAYS', 'SAID', 'OVER', 'AFTER', 'INTO', 'ITS', 'HIS', 'HER', 'WHO', 'WHAT', 'HOW', 'WHY']);
+
+/** Significant headline words, with the trailing " - Source" / " | Section" stripped. */
+function headlineWords(title: string, ignore: Set<string>): Set<string> {
+  const head = title.split(/\s[|\u2013\u2014-]\s/)[0];
+  return new Set(normalizeText(head).split(' ').filter((t) => t.length > 2 && !STOP.has(t) && !ignore.has(t)));
+}
+
+/**
+ * The same story syndicated by many outlets is one thing to review, not ten.
+ * Keeps the first (most relevant) report and lists the others on it.
+ * The subject's own name is ignored: every result contains it.
+ * Same story = at least 3 shared headline words covering 60% of the shorter headline.
+ */
+export function collapseSameStory(findings: RawFinding[], subjectName?: string | null): RawFinding[] {
+  const ignore = new Set(normalizeText(subjectName ?? '').split(' ').filter(Boolean));
+  const kept: { f: RawFinding; words: Set<string> }[] = [];
+  for (const f of findings) {
+    const words = headlineWords(f.title, ignore);
+    const same = kept.find((k) => {
+      let inter = 0;
+      for (const w of words) if (k.words.has(w)) inter++;
+      return inter >= 3 && inter / Math.min(words.size, k.words.size) >= 0.6;
+    });
+    if (!same) {
+      kept.push({ f, words });
+      continue;
+    }
+    const also = ((same.f.data.alsoReportedBy as { source: string; url: string | null }[] | undefined) ?? []);
+    also.push({ source: f.sourceName, url: f.url });
+    same.f.data.alsoReportedBy = also;
+  }
+  return kept.map((k) => k.f);
+}
 
 const WEB_URL = 'https://api.search.brave.com/res/v1/web/search';
 const NEWS_URL = 'https://api.search.brave.com/res/v1/news/search';
@@ -121,7 +156,7 @@ export function braveNewsConnector(o: BraveOptions): ExternalConnector {
       });
       const results = asArray(asRecord(res.data).results);
       const matcher = subjectTextMatcher(s);
-      return results.map((r) => toFinding(asRecord(r), matcher, q, 'NEWS')).filter((f): f is RawFinding => !!f);
+      return collapseSameStory(results.map((r) => toFinding(asRecord(r), matcher, q, 'NEWS')).filter((f): f is RawFinding => !!f), s.fullName);
     },
   };
 }

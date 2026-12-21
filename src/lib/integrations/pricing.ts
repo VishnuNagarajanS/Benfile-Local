@@ -23,6 +23,7 @@ export interface PricingInfo {
 const attestrPayg: PricingInfo = { tier: 'FREE_TIER', price: 'Free demo credits; then prepaid pay-as-you-go wallet, per-request price in the Attestr console', selfServe: true, toObtain: 'Register an app at attestr.com, top up the wallet, copy the Basic auth token.' };
 const setuContract = (what: string): PricingInfo => ({ tier: 'CONTRACT', price: `Per-${what} commercial pricing; no public rate`, selfServe: false, toObtain: 'Setu sales onboarding (KYC + agreement); sandbox credentials first.' });
 const hvContract: PricingInfo = { tier: 'CONTRACT', price: 'Usage-based, customised by module and volume', selfServe: false, toObtain: 'HyperVerge sales onboarding; staging appId / appKey issued after agreement.' };
+const decentro: PricingInfo = { tier: 'CONTRACT', price: 'Per-call pricing agreed with Decentro sales; staging credentials free', selfServe: false, toObtain: 'Onboard at decentro.tech (Bank Account Verification, KYC, Bytes); staging client_id / client_secret first.' };
 const cibil: PricingInfo = { tier: 'CONTRACT', price: 'Member agreement + per-enquiry pricing; free "Try it out" synthetic data in the marketplace', selfServe: false, toObtain: 'Register on the TransUnion CIBIL API Marketplace, KAM approval, legal documentation, UAT sign-off.' };
 const scofit: PricingInfo = { tier: 'CONTRACT', price: 'Per-check transactional pricing; no public rate', selfServe: false, toObtain: 'Scofit developer onboarding.' };
 const ecourts: PricingInfo = { tier: 'FREE_TIER', price: 'INR 200 free credits on signup; Case Search INR 0.60 (PAYG) / 0.20 (Enterprise); Case Detail INR 1.50 / 0.50', selfServe: true, toObtain: 'Sign up at ecourtsindia.com/api, copy the eci_live_ token, confirm the search parameter names from the partner docs.' };
@@ -43,6 +44,12 @@ export const PRICING: Record<string, PricingInfo> = {
   '1.6': setuContract('verification'),
   '1.7': { tier: 'FREE_TIER', price: '1-month free sandbox trial (Start plan); production customised by volume', selfServe: false, toObtain: 'HyperVerge Start plan signup, then commercial plan.' },
   '1.8': { tier: 'FREE_TIER', price: 'Widget / SDK free; e-mail OTP billed per message (MSG91 OTP widget pricing)', selfServe: true, toObtain: 'Create an MSG91 account, copy the authkey.' },
+  'D.1': decentro,
+  'D.2': decentro,
+  'D.3': decentro,
+  'D.4': decentro,
+  'D.5': decentro,
+  'D.6': decentro,
   '1.9': { tier: 'FREE_TIER', price: 'Free tier to start; production scales with volume', selfServe: true, toObtain: 'Create a Mappls developer account (client id / secret).' },
   '2.1': setuContract('verification'),
   '2.2': setuContract('statement'),

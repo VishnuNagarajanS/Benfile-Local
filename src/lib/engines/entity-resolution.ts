@@ -38,6 +38,8 @@ export interface CandidateAttributes {
   uan?: string | null;
   website?: string | null;
   crossLinkedProfile?: boolean;
+  /** Web / news result whose headline names the subject (it is about them, not a passing mention). */
+  headlineSubject?: boolean;
   /** Set only when a government record ID has been positively resolved (Tier 1). */
   officialRecordMatch?: boolean;
 }
@@ -63,6 +65,8 @@ export interface MatchWeights {
   dob: number;
   website: number;
   crossLink: number;
+  /** Optional so older stored weight sets keep working; defaults to 10. */
+  headline?: number;
 }
 
 export const DEFAULT_MATCH_WEIGHTS: MatchWeights = {
@@ -78,6 +82,7 @@ export const DEFAULT_MATCH_WEIGHTS: MatchWeights = {
   dob: 20,
   website: 10,
   crossLink: 10,
+  headline: 10,
 };
 
 export function resolveEntity(subject: SubjectIdentity, cand: CandidateAttributes, w: MatchWeights = DEFAULT_MATCH_WEIGHTS): MatchResult {
@@ -164,6 +169,10 @@ export function resolveEntity(subject: SubjectIdentity, cand: CandidateAttribute
   if (cand.website && subject.websites?.some((s) => s.replace(/^https?:\/\/(www\.)?/, '').toLowerCase() === cand.website!.replace(/^https?:\/\/(www\.)?/, '').toLowerCase())) {
     score += w.website;
     reasons.push('Company website cross-reference');
+  }
+  if (cand.headlineSubject && nm.status !== 'MISMATCH') {
+    score += w.headline ?? 10;
+    reasons.push('Named in the headline');
   }
   if (cand.crossLinkedProfile) {
     score += w.crossLink;

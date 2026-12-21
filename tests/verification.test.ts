@@ -10,6 +10,8 @@ import { buildCompositePayload, combineInputs, inputsFromComposite, mergeComposi
 import { checkAvailability, providerFor, VERIFICATION_PROVIDERS } from '@/lib/verification/registry';
 import { assertInputs, MissingInputError, type CheckContext, type VerificationInputs } from '@/lib/verification/types';
 import { aaFragment, parseAaSession, parseBav, parseSetuEkyc, setuBavProvider } from '@/lib/verification/providers/setu';
+import { decentroProvider, fetchDecentroDigilocker, parseBankValidation, parseCreditReport, parseMobileToEpfo, startDecentroDigilocker } from '@/lib/verification/providers/decentro';
+import { callbackUrl, digilockerVia, flowConfigured } from '@/lib/verification/portal-flows';
 import { hypervergeProvider, parseVerifyPan } from '@/lib/verification/providers/hyperverge';
 import { indiconnectProvider, parseGst, uanHistoryQuery } from '@/lib/verification/providers/indiconnect';
 import { mapplsProvider, resetMapplsToken } from '@/lib/verification/providers/mappls';
@@ -71,7 +73,7 @@ describe('registry and inputs', () => {
     expect(providerFor('BANK_ACCOUNT', {})).toBeNull();
     expect(providerFor('BANK_ACCOUNT', { SETU_CLIENT_ID: 'a', SETU_CLIENT_SECRET: 'b', SETU_BAV_PRODUCT_INSTANCE_ID: 'c' })?.key).toBe('setu-bav');
     const credit = checkAvailability({}).find((r) => r.check === 'CREDIT_REPORT');
-    expect(credit).toMatchObject({ provider: null, candidates: [] });
+    expect(credit).toMatchObject({ provider: null, candidates: ['Decentro'] });
   });
 
   it('names the missing inputs', () => {
@@ -84,7 +86,7 @@ describe('registry and inputs', () => {
   });
 
   it('every LIVE_CLIENT catalogue entry is implemented somewhere', () => {
-    const covered = new Set([...VERIFICATION_PROVIDERS.flatMap((p) => p.catalogIds), '1.3', '1.4', '1.8', '2.3', '2.4', '2.5', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6', '8.7', '8.9', '9.10', '9.14', '9.15']);
+    const covered = new Set([...VERIFICATION_PROVIDERS.flatMap((p) => p.catalogIds), '1.3', '1.4', '1.8', 'D.6', '2.3', '2.4', '2.5', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6', '8.7', '8.9', '9.10', '9.14', '9.15']);
     for (const e of INTEGRATION_CATALOG.filter((x) => x.implementation === 'LIVE_CLIENT')) expect(covered.has(e.id), e.id).toBe(true);
     for (const e of INTEGRATION_CATALOG) expect(PRICING[e.id], e.id).toBeDefined();
   });
@@ -319,5 +321,140 @@ describe('run status from single checks', () => {
     expect(compositeStatus({ personal: { full_name: 'A Kumar' }, documents: { aadhaar: { masked_number: 'XXXX-XXXX-1234' } } })).toBe('COMPLETED');
     const raw = buildCompositePayload({ emails: [{ email: 'a@b.com', verified: true }] }, { verificationId: 'bf-2', providerName: 'MSG91', now: NOW, reference: 'bf-2' });
     expect(indiaKycCompositeAdapter.normalize(raw).profile.verification.status).toBe('PARTIAL');
+  });
+});
+
+describe('Decentro', () => {
+  const env = { DECENTRO_CLIENT_ID: 'cid', DECENTRO_CLIENT_SECRET: 'secret' };
+
+  it('is the first choice for PAN, bank, GST and credit when configured', () => {
+    for (const c of ['PAN', 'BANK_ACCOUNT', 'GST', 'CREDIT_REPORT', 'EMPLOYMENT'] as const) expect(providerFor(c, { ...env, SETU_CLIENT_ID: 'a', SETU_CLIENT_SECRET: 'b', SETU_BAV_PRODUCT_INSTANCE_ID: 'c' })?.key).toBe('decentro');
+    expect(providerFor('CREDIT_REPORT', {})).toBeNull();
+  });
+
+  it('PAN: staging host, client headers, PAN_COMPARE body, match flags parsed', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => ({ body: { status: 'SUCCESS', kycStatus: 'SUCCESS', kycResult: { idNumber: 'ABCDE1234F', nameMatching: true, dobMatching: false, idStatus: 'EXISTING AND VALID' }, decentroTxnId: 'T1' } }));
+    const f = await decentroProvider.run('PAN', { ...EMPTY, pan: 'abcde1234f', fullName: 'A Kumar', dob: '1990-01-01' }, ctx(env, fetchImpl));
+    expect(calls[0].url).toBe('https://in.staging.decentro.tech/kyc/public_registry/validate');
+    expect(hdr(calls[0].init)).toMatchObject({ client_id: 'cid', client_secret: 'secret' });
+    expect(body(calls[0].init)).toMatchObject({ document_type: 'PAN_COMPARE', id_number: 'ABCDE1234F', name: 'A Kumar', dob: '1990-01-01', consent: 'Y' });
+    expect(body(calls[0].init).consent_purpose.length).toBeGreaterThan(20);
+    expect((f.documents as any).pan).toMatchObject({ number: 'ABCDE1234F', status: 'VALID', name_match: true, dob_match: false });
+  });
+
+  it('production host when DECENTRO_ENV=production; GSTIN parsed', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => ({ body: { status: 'SUCCESS', kycResult: { gstin: '33ABCDE1234F1Z5', legalName: 'ABC PRIVATE LIMITED', tradeName: 'ABC', gstnStatus: 'Active', constitutionOfBusiness: 'Private Limited Company', registrationDate: '04/09/2020', stateJurisdiction: 'Tamil Nadu' } } }));
+    const f = await decentroProvider.run('GST', { ...EMPTY, gstin: '33abcde1234f1z5' }, ctx({ ...env, DECENTRO_ENV: 'production' }, fetchImpl));
+    expect(calls[0].url).toBe('https://in.decentro.tech/kyc/public_registry/validate');
+    expect(body(calls[0].init)).toMatchObject({ document_type: 'GSTIN', id_number: '33ABCDE1234F1Z5' });
+    expect((f.documents as any).gstin).toMatchObject({ name: 'ABC PRIVATE LIMITED', status: 'ACTIVE', issued_at: '2020-09-04' });
+  });
+
+  it('bank: account_status decides (HTTP 200 + invalid is not verified), never retried', async () => {
+    const ok = parseBankValidation({ api_status: 'SUCCESS', data: { account_status: 'valid', beneficiary_name: 'A KUMAR', name_match_percentage: 92, bank_reference_number: 'R1' } }, { number: '123', ifsc: 'abcd0123456' }, NOW);
+    expect((ok.bank_accounts as any[])[0]).toMatchObject({ verified: true, name_on_account: 'A KUMAR', name_match_percentage: 92, reference: 'R1', ifsc: 'ABCD0123456' });
+    const bad = parseBankValidation({ api_status: 'SUCCESS', data: { account_status: 'invalid' } }, { number: '123', ifsc: 'X' }, NOW);
+    expect((bad.bank_accounts as any[])[0]).toMatchObject({ verified: false, name_on_account: null });
+    const unsure = parseBankValidation({ api_status: 'SUCCESS', data: { account_status: 'inconclusive' } }, { number: '123', ifsc: 'X' }, NOW);
+    expect((unsure.bank_accounts as any[])[0].verified).toBeNull();
+    const { fetchImpl, calls } = fakeFetch(() => ({ status: 500, body: {} }));
+    await expect(decentroProvider.run('BANK_ACCOUNT', { ...EMPTY, bankAccount: { number: '1', ifsc: 'X' } }, ctx(env, fetchImpl))).rejects.toThrow();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe('https://in.staging.decentro.tech/v3/banking/money_transfer/validate_bank_account');
+  });
+
+  it('credit: score, summary and accounts reach the credit domain; consumer-not-found is not a zero score', async () => {
+    const report = { status: 'SUCCESS', decentroTxnId: 'T9', data: { cCRResponse: { cIRReportDataLst: [{ cIRReportData: {
+      scoreDetails: [{ value: '765' }],
+      retailAccountsSummary: { noOfActiveAccounts: '2', totalBalanceAmount: '250000', noOfPastDueAccounts: '0', totalCreditLimit: '100000' },
+      enquirySummary: { past12Months: '3' },
+      retailAccountDetails: [{ institution: 'HDFC', accountType: 'Housing Loan', balance: '200000', sanctionAmount: '500000', accountStatus: 'Current Account', pastDueAmount: '0' }, { institution: 'SBI Card', accountType: 'Credit Card', balance: '50000', accountStatus: 'Current Account' }],
+      enquiries: [{ institution: 'ICICI', date: '2026-10-01' }],
+    } }] } } };
+    const { fetchImpl, calls } = fakeFetch(() => ({ body: report }));
+    const f = await decentroProvider.run('CREDIT_REPORT', { ...EMPTY, fullName: 'A Kumar', mobile: '+91 98765 43210', pan: 'abcde1234f' }, ctx(env, fetchImpl));
+    expect(calls).toHaveLength(1);
+    expect(body(calls[0].init)).toMatchObject({ consent: true, name: 'A Kumar', mobile: '9876543210', document_type: 'PAN', document_id: 'ABCDE1234F', inquiry_purpose: 'Other' });
+    expect(f.credit).toMatchObject({ score: 765, active_loans: 2, total_outstanding: 250000, enquiries_last_12m: 3, secured_loans: 1, credit_cards: 1, utilization: 50 });
+    const raw = buildCompositePayload(f, { verificationId: 'bf-1', providerName: 'Decentro', now: NOW, reference: 'bf-1' });
+    const { profile } = indiaKycCompositeAdapter.normalize(raw);
+    expect(profile.credit?.score).toBe(765);
+    expect(profile.credit?.accounts).toHaveLength(2);
+
+    const none = parseCreditReport({ status: 'SUCCESS', data: { cCRResponse: { cIRReportDataLst: [{ error: { errorCode: '00', errorDesc: 'Consumer not found in bureau' } }] } } }, NOW);
+    expect(none.credit).toMatchObject({ score: null, not_found: true, note: 'Consumer not found in bureau' });
+  });
+
+  it('employment: mobile to EPFO, record keyed by UAN reaches the employment domain; not found is explicit', async () => {
+    const sample = { decentroTxnId: 'T5', status: 'SUCCESS', responseCode: 'S00000', responseKey: 'success_epfo_details_fetched', data: {
+      individual: { gender: 'MALE', date_of_birth: '1991-01-01', name: 'JOHN DOE', mobile: '', aadhaar_verification_status: 'No data found' },
+      uan: ['101000000000'],
+      uanDetails: { '101000000000': { memberId: 'TNMAS0012345000000123', establishmentId: 'TNMAS0012345000', dateOfExit: '', dateOfJoining: '2019-04-01', leaveReason: '', establishmentName: 'ACME TECH PRIVATE LIMITED', is_employed: true } },
+    } };
+    const { fetchImpl, calls } = fakeFetch(() => ({ body: sample }));
+    const f = await decentroProvider.run('EMPLOYMENT', { ...EMPTY, mobile: '+91 98765 43210' }, ctx(env, fetchImpl));
+    expect(calls[0].url).toBe('https://in.staging.decentro.tech/v2/bytes/mobile_to_epfo');
+    const b = body(calls[0].init);
+    expect(b).toMatchObject({ consent: true, mobile: '9876543210' });
+    expect(b.purpose.length).toBeGreaterThanOrEqual(20);
+    expect(b.purpose.length).toBeLessThanOrEqual(50);
+    expect(f.employment).toMatchObject({ uan: '101000000000', member_id: 'TNMAS0012345000000123', employee_name_on_record: 'JOHN DOE' });
+    expect((f.employment as any).history[0]).toMatchObject({ employer_name: 'ACME TECH PRIVATE LIMITED', status: 'CURRENT', joining_date: '2019-04-01', exit_date: null });
+    const { profile } = indiaKycCompositeAdapter.normalize(buildCompositePayload(f, { verificationId: 'bf-1', providerName: 'Decentro', now: NOW, reference: 'bf-1' }));
+    expect(profile.employment.records[0]).toMatchObject({ status: 'CURRENT', joiningDate: '2019-04-01' });
+    expect(profile.employment.records[0].employer.name).toBe('ACME TECH PRIVATE LIMITED');
+    expect(profile.employment.epfo?.uan).toBe('101000000000');
+
+    const left = parseMobileToEpfo({ status: 'SUCCESS', data: { uan: ['1'], uanDetails: { '1': { establishmentName: 'OLD CO', dateOfExit: '31/03/2022', is_employed: false } } } }, NOW);
+    expect((left.employment as any).history[0]).toMatchObject({ status: 'EXITED', exit_date: '2022-03-31' });
+    const none = parseMobileToEpfo({ status: 'SUCCESS', responseCode: 'S00000', message: 'EPFO Details not found.', responseKey: 'error_no_record_found' }, NOW);
+    expect(none.employment).toMatchObject({ uan: null, uan_lookup: 'NO_UAN_FOR_MOBILE' });
+    await expect(decentroProvider.run('EMPLOYMENT', { ...EMPTY, mobile: '12345' }, ctx(env, fakeFetch(() => ({ body: {} })).fetchImpl))).rejects.toThrow(/mobile/);
+  });
+
+  it('DigiLocker: Decentro is used when its keys are set, with state in the callback URL', () => {
+    expect(digilockerVia({})).toBeNull();
+    expect(flowConfigured('digilocker', {})).toBe(false);
+    expect(digilockerVia({ DIGILOCKER_CLIENT_ID: 'a', DIGILOCKER_CLIENT_SECRET: 'b' })).toBe('apisetu');
+    expect(digilockerVia({ ...env, DIGILOCKER_CLIENT_ID: 'a', DIGILOCKER_CLIENT_SECRET: 'b' })).toBe('decentro');
+    expect(flowConfigured('digilocker', env)).toBe(true);
+    expect(callbackUrl('https://x.app/', 'digilocker', 'S1', env)).toBe('https://x.app/api/connect/digilocker/callback?state=S1');
+    expect(callbackUrl('https://x.app', 'digilocker', 'S1', { DIGILOCKER_CLIENT_ID: 'a', DIGILOCKER_CLIENT_SECRET: 'b' })).toBe('https://x.app/api/connect/digilocker/callback');
+  });
+
+  it('DigiLocker: session start, then e-Aadhaar (masked) + issued PAN become a verified fragment', async () => {
+    const start = fakeFetch(() => ({ body: { decentroTxnId: 'TXN1', status: 'SUCCESS', data: { authorizationUrl: 'https://digilocker.example/auth' } } }));
+    const r = await startDecentroDigilocker(env, { redirectUrl: 'https://x.app/cb?state=S1', reference: 'client-1' }, start.fetchImpl);
+    expect(r).toEqual({ txnId: 'TXN1', url: 'https://digilocker.example/auth' });
+    expect(start.calls[0].url).toBe('https://in.staging.decentro.tech/v2/kyc/digilocker/initiate_session');
+    expect(body(start.calls[0].init)).toMatchObject({ consent: true, redirect_url: 'https://x.app/cb?state=S1' });
+
+    const { fetchImpl, calls } = fakeFetch((url) =>
+      url.endsWith('/eaadhaar')
+        ? { body: { status: 'SUCCESS', data: { aadhaarUid: 'xxxxxxxx1234', proofOfIdentity: { name: 'A Kumar', dob: '01-01-1990', gender: 'M' }, proofOfAddress: { house: '1', street: 'MG Road', vtc: 'Chennai', state: 'Tamil Nadu', pincode: '600001' } } } }
+        : { body: { status: 'SUCCESS', data: [{ name: 'PAN Verification Record', doctype: 'PANCR', uri: 'in.gov.pan-PANCR-ABCDE1234F', issuer: 'Income Tax Department', date: '01-01-2020' }] } },
+    );
+    const f = await fetchDecentroDigilocker(env, 'TXN1', NOW, fetchImpl);
+    expect(calls.map((c) => c.url.split('/').pop())).toEqual(['eaadhaar', 'issued_files']);
+    expect(body(calls[0].init).initial_decentro_transaction_id).toBe('TXN1');
+    expect((f.documents as any).aadhaar).toMatchObject({ masked_number: 'XXXX-XXXX-1234', status: 'VERIFIED' });
+    expect((f.documents as any).pan).toMatchObject({ number: 'ABCDE1234F', status: 'VERIFIED' });
+    expect(f.personal).toMatchObject({ full_name: 'A Kumar', dob: '1990-01-01' });
+    expect((f.addresses as any[])[0]).toMatchObject({ type: 'AADHAAR', city: 'Chennai', pin_code: '600001' });
+    expect(JSON.stringify(f)).not.toContain('xxxxxxxx1234');
+  });
+
+  it('DigiLocker: no Aadhaar linked (404) still records issued documents; nothing at all is a failure', async () => {
+    const pan = { body: { data: [{ doctype: 'PANCR', uri: 'in.gov.pan-PANCR-ABCDE1234F' }] } };
+    const f = await fetchDecentroDigilocker(env, 'T', NOW, fakeFetch((url) => (url.endsWith('/eaadhaar') ? { status: 404, body: { responseKey: 'error_no_aadhaar_linked' } } : pan)).fetchImpl);
+    expect((f.documents as any).aadhaar).toBeUndefined();
+    expect((f.documents as any).pan.number).toBe('ABCDE1234F');
+    await expect(fetchDecentroDigilocker(env, 'T', NOW, fakeFetch((url) => (url.endsWith('/eaadhaar') ? { status: 404, body: {} } : { body: { data: [] } })).fetchImpl)).rejects.toThrow(/no documents/);
+  });
+
+  it('says which inputs are missing instead of calling the API', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => ({ body: {} }));
+    await expect(decentroProvider.run('CREDIT_REPORT', { ...EMPTY, fullName: 'A' }, ctx(env, fetchImpl))).rejects.toThrow(/mobile, pan/);
+    expect(calls).toHaveLength(0);
   });
 });

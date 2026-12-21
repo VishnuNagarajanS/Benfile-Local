@@ -6,7 +6,7 @@ import { HttpError, httpRequest, resetRateLimits, setRateLimit } from '@/lib/int
 import { INTEGRATION_CATALOG, catalogEnvVars, integrationStatus, isConfigured, summarizeCatalog } from '@/lib/integrations/catalog';
 import { composeRegistry, configuredFactories, LIVE_CONNECTOR_FACTORIES } from '@/lib/external/live';
 import { SANDBOX_CONNECTORS } from '@/lib/external/sandbox-connectors';
-import { braveNewsConnector, braveWebConnector, buildQuery } from '@/lib/external/live/brave';
+import { braveNewsConnector, braveWebConnector, buildQuery, collapseSameStory } from '@/lib/external/live/brave';
 import { normalizeText, subjectTextMatcher } from '@/lib/external/live/text-match';
 import { resolveEntity } from '@/lib/engines/entity-resolution';
 import { complyAdvantageConnector, parseHits } from '@/lib/external/live/complyadvantage';
@@ -253,8 +253,26 @@ describe('Brave connectors', () => {
     expect(f.map((x) => x.url)).toEqual(['https://a.example/1', 'https://a.example/2']);
     const [full, nameOnly] = f.map((x) => resolveEntity(tata, x.candidate).score);
     expect(full).toBeGreaterThan(nameOnly);
-    expect(f[0].data.textMatched).toEqual(['name', 'employer: Tata Group', 'city: Mumbai', 'occupation: Industrialist']);
-    expect(f[1].data.textMatched).toEqual(['name']);
+    expect(f[0].data.textMatched).toEqual(['name (in headline)', 'employer: Tata Group', 'city: Mumbai', 'occupation: Industrialist']);
+    expect(f[1].data.textMatched).toEqual(['name (in headline)']);
+  });
+  it('scores an article about the person above one that only mentions them', () => {
+    const tata = { ...subject, fullName: 'Ratan Tata', employers: ['Tata Group'], cities: [], occupation: null, dob: null };
+    const m = subjectTextMatcher(tata);
+    const about = resolveEntity(tata, m.match('Ratan Tata built the Tata Group', null).candidate);
+    const passing = resolveEntity(tata, m.match('Tata Group shares rise', 'Founded long before Ratan Tata').candidate);
+    expect(about.score).toBeGreaterThan(passing.score);
+    expect(about.reasons).toContain('Named in the headline');
+  });
+  it('collapses the same story from several outlets into one finding', () => {
+    const mk = (title: string, src: string) => ({ recordId: src, resultType: 'NEWS', title, excerpt: null, url: `https://${src}/x`, publishedAt: null, sourceName: src, candidate: {}, data: {}, category: 'MEDIA' }) as never;
+    const out = collapseSameStory([
+      mk('NEET 2027 likely in hybrid mode, Nilekani-led panel suggests - Times of India', 'toi'),
+      mk('NEET 2027 in hybrid mode; Nilekani-led panel suggestions | NDTV', 'ndtv'),
+      mk('Nilekani says AI job-loss fears are hogwash', 'mint'),
+    ]) as { sourceName: string; data: Record<string, unknown> }[];
+    expect(out.map((f) => f.sourceName)).toEqual(['toi', 'mint']);
+    expect(out[0].data.alsoReportedBy).toEqual([{ source: 'ndtv', url: 'https://ndtv/x' }]);
   });
   it('never counts the surname inside the name as the employer, and knows former city names', () => {
     const m = subjectTextMatcher({ ...subject, fullName: 'Ratan Tata', employers: ['Tata Group'], cities: ['Mumbai'], occupation: null, dob: null });
