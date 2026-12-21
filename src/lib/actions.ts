@@ -320,7 +320,7 @@ export async function runExternalIntelligence(form: FormData): Promise<ActionRes
     if (!subject.fullName) throw new Error('The client has no name on record.');
     const result = await runExternalSearch(subject, { purpose, consentSources: consent.sources_authorized as string[], connectorKeys });
 
-    const { data: search, error: sErr } = await db.from('external_searches').insert({ client_id: clientId, consent_id: consent.id, purpose, connectors: result.connectorsRun, requested_by: staff.userId, completed_at: new Date().toISOString(), summary: { ...result.summary, skipped: result.connectorsSkipped } }).select('id').single();
+    const { data: search, error: sErr } = await db.from('external_searches').insert({ client_id: clientId, consent_id: consent.id, purpose, connectors: result.connectorsRun, requested_by: staff.userId, completed_at: new Date().toISOString(), summary: { ...result.summary, skipped: result.connectorsSkipped, sources: result.sourceCounts } }).select('id').single();
     if (sErr) throw new Error(sErr.message);
     // Re-runs: findings still PENDING are re-scored with the latest matching details; reviewed findings are never touched.
     const { data: existingRows } = await db.from('external_findings').select('id,connector_key,record_id,result_type,review_status').eq('client_id', clientId);

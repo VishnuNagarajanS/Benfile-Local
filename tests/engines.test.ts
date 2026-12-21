@@ -3,7 +3,7 @@ import sample from '../fixtures/india-composite-sample.json';
 import sparse from '../fixtures/sparse-sample.json';
 import { indiaKycCompositeAdapter } from '@/lib/providers/india-kyc-composite';
 import { assessProfile } from '@/lib/engines/assess';
-import { compareNames, normalizeAddress, normalizeCity } from '@/lib/engines/normalize';
+import { compareNames, normalizeAddress, normalizeCity, searchNameForms } from '@/lib/engines/normalize';
 import { freshnessLabel } from '@/lib/engines/freshness';
 import { resolveEntity } from '@/lib/engines/entity-resolution';
 import { classifyMedia } from '@/lib/engines/media';
@@ -19,6 +19,22 @@ describe('name normalisation', () => {
     expect(compareNames('Mr. Rohan K. Mehta', 'ROHAN KUMAR MEHTA').status).toBe('PARTIAL_MATCH');
     expect(compareNames('Rohan Mehta', 'Priya Nair').status).toBe('MISMATCH');
     expect(compareNames(null, 'X').status).toBe('NOT_AVAILABLE');
+  });
+  it('flags a missing middle name, not an initial or a differing token', () => {
+    expect(compareNames('Nandan Mohanrao Nilekani', 'Nandan Nilekani')).toMatchObject({ status: 'PARTIAL_MATCH', middleOmitted: true });
+    expect(compareNames('Nandan Nilekani', 'NANDAN MOHANRAO NILEKANI').middleOmitted).toBe(true);
+    expect(compareNames('Rohan K Mehta', 'Rohan Kumar Mehta').middleOmitted).toBeUndefined();
+    expect(compareNames('Rohan Suresh Mehta', 'Rohan Kumar Mehta').middleOmitted).toBeUndefined();
+    expect(searchNameForms('Dr. Nandan Mohanrao Nilekani')).toEqual(['Nandan Mohanrao Nilekani', 'Nandan Nilekani']);
+    expect(searchNameForms('Rohan K. Mehta')).toEqual(['Rohan K. Mehta']);
+    expect(searchNameForms('  ')).toEqual([]);
+  });
+  it('scores a middle-name-omitted record nearly as strongly as an exact name', () => {
+    const subj = { fullName: 'Nandan Mohanrao Nilekani', employers: [], occupation: null, cities: [], emails: [], phones: [], emailHashes: [], phoneHashes: [], dob: '1955-06-02', pan: null, din: null, uan: null, websites: [] };
+    const short = resolveEntity(subj, { name: 'Nandan Nilekani', dob: '02/06/1955' });
+    const exact = resolveEntity(subj, { name: 'Nandan Mohanrao Nilekani', dob: '02/06/1955' });
+    expect(short.reasons).toContain('Name match (middle name omitted on one record)');
+    expect(short.score).toBe(exact.score - 5);
   });
   it('normalises city aliases and address noise', () => {
     expect(normalizeCity('Bangalore')).toBe('BENGALURU');

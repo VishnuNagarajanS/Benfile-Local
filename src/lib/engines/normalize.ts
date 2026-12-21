@@ -18,6 +18,21 @@ export function nameTokens(v: string | null | undefined): string[] {
   return normalizeName(v).split(' ').filter(Boolean);
 }
 
+/**
+ * The forms of a person's name worth searching for: the full name, plus first + last name when there is a
+ * middle name. Indian middle names (often the father's name, "Nandan Mohanrao Nilekani") rarely appear in
+ * the press, court cause lists or web pages, so an exact-phrase search for the full name misses most mentions.
+ * Keeps the caller's casing; honorifics are dropped.
+ */
+export function searchNameForms(fullName: string | null | undefined): string[] {
+  const words = (fullName ?? '').replace(/\s+/g, ' ').trim().split(' ').filter((w) => w && !HONORIFICS.has(w.replace(/\./g, '').toUpperCase()));
+  if (!words.length) return [];
+  const full = words.join(' ');
+  // Initials ("S" in "Vishnu Nagarajan S", "K." in "Rohan K. Mehta") are never a first or last name on their own.
+  const named = words.filter((w) => w.replace(/\./g, '').length > 1);
+  return named.length >= 3 ? [full, `${named[0]} ${named[named.length - 1]}`] : [full];
+}
+
 /** Levenshtein-based similarity 0..1. */
 export function stringSimilarity(a: string, b: string): number {
   if (a === b) return 1;
@@ -35,7 +50,13 @@ export function stringSimilarity(a: string, b: string): number {
   return 1 - prev[n] / Math.max(m, n);
 }
 
-export type NameMatch = { status: 'MATCH' | 'PARTIAL_MATCH' | 'MISMATCH' | 'NOT_AVAILABLE'; score: number | null; explanation: string };
+export type NameMatch = {
+  status: 'MATCH' | 'PARTIAL_MATCH' | 'MISMATCH' | 'NOT_AVAILABLE';
+  score: number | null;
+  explanation: string;
+  /** PARTIAL_MATCH only: every token of the shorter name matches and only middle names are missing ("Nandan Nilekani" vs "Nandan Mohanrao Nilekani"). */
+  middleOmitted?: boolean;
+};
 
 /**
  * Person-name comparison tolerant of initials, missing middle names and ordering.
@@ -78,6 +99,8 @@ export function compareNames(a: string | null | undefined, b: string | null | un
   const score = Math.round(((matched / long.length) * 0.6 + (first ? 0.2 : 0) + (last ? 0.2 : 0)) * 100) / 100;
 
   if (matched === long.length && initials === 0) return { status: 'MATCH', score: 1, explanation: 'All name tokens match (order-insensitive).' };
+  if (first && last && matched === short.length && initials === 0 && short.length >= 2)
+    return { status: 'PARTIAL_MATCH', score, middleOmitted: true, explanation: 'First and last name match; the middle name is omitted on one record.' };
   if (first && last && (matched >= short.length || initials > 0))
     return { status: 'PARTIAL_MATCH', score, explanation: initials > 0 ? 'First and last name match; a middle name appears as an initial or is omitted on one record.' : 'First and last name match; middle-name tokens differ or are missing on one record.' };
   if (first && last) return { status: 'PARTIAL_MATCH', score, explanation: 'First and last name match; other tokens differ.' };
@@ -108,6 +131,37 @@ export function cityVariants(v: string | null | undefined): string[] {
   const canonical = normalizeCity(v);
   if (!canonical) return [];
   return [canonical, ...Object.keys(CITY_ALIASES).filter((k) => CITY_ALIASES[k] === canonical)];
+}
+
+/**
+ * Date of birth in one comparable form: YYYY-MM-DD, or YYYY-MM / YYYY when only part is known.
+ * Providers differ: ISO (OpenSanctions), dd/mm/yyyy with 00 for unknown parts (Dilisense),
+ * dd-mm-yyyy (MCA via Attestr), ISO timestamps. Returns null when the value cannot be read.
+ */
+export function normalizeDob(v: string | null | undefined): string | null {
+  const s = (v ?? '').trim();
+  if (!s) return null;
+  const pad = (n: string) => n.padStart(2, '0');
+  const build = (y: string, m?: string, d?: string) => {
+    if (!m || /^0+$/.test(m)) return y;
+    if (!d || /^0+$/.test(d)) return `${y}-${pad(m)}`;
+    return `${y}-${pad(m)}-${pad(d)}`;
+  };
+  let m = /^(\d{4})(?:-(\d{1,2})(?:-(\d{1,2}))?)?(?:[T ].*)?$/.exec(s);
+  if (m) return build(m[1], m[2], m[3]);
+  m = /^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})$/.exec(s);
+  if (m) return build(m[3], m[2], m[1]);
+  return null;
+}
+
+/** FULL when both dates agree to the day, PARTIAL when they agree as far as the less precise one goes. */
+export function compareDob(a: string | null | undefined, b: string | null | undefined): 'FULL' | 'PARTIAL' | 'DIFFERS' | 'NOT_AVAILABLE' {
+  const x = normalizeDob(a);
+  const y = normalizeDob(b);
+  if (!x || !y) return 'NOT_AVAILABLE';
+  if (x === y) return x.length === 10 ? 'FULL' : 'PARTIAL';
+  const n = Math.min(x.length, y.length);
+  return x.slice(0, n) === y.slice(0, n) ? 'PARTIAL' : 'DIFFERS';
 }
 
 export function normalizeState(v: string | null | undefined): string {

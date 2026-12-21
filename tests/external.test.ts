@@ -83,6 +83,7 @@ describe('weak-match filtering', () => {
     expect(r.droppedRecords.sort()).toEqual(['weak-test:nothing-shown', 'weak-test:other-person']);
     expect(r.summary.droppedNotAMatch).toBe(2);
     expect(r.findings.find((f) => f.recordId === 'same-name')!.match.status).toBe('LOW_CONFIDENCE');
+    expect(r.sourceCounts['weak-test']).toEqual({ returned: 5, kept: 3 });
   });
   it('reports sources whose sandbox is off', async () => {
     const r = await runExternalSearch(subject, { purpose: 'KYC', consentSources: ['ALL'], now: NOW });

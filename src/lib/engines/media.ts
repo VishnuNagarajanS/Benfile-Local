@@ -38,7 +38,9 @@ const ADVERSE_PATTERNS: Array<[AdverseTopic, RegExp]> = [
   ['CORPORATE_DISPUTE', /\b(dispute|oppression|mismanagement|arbitration|shareholder (?:fight|battle))\b/i],
   ['MAJOR_LITIGATION', /\b(lawsuit|sued|litigation|petition|high court|supreme court|writ)\b/i],
   ['SANCTIONS', /\b(sanction(?:ed|s)?|ofac|watchlist|un list)\b/i],
-  ['ENFORCEMENT_ACTION', /\b(enforcement directorate|\bed\b raid|cbi|arrest(?:ed)?|charge[- ]?sheet|fir\b|raid(?:ed)?)\b/i],
+  ['ENFORCEMENT_ACTION', /\b(enforcement directorate|cbi|arrest(?:ed)?|charge[- ]?sheet|fir\b|raid(?:ed)?|fugitive|absconding|red[- ]notice|extradit\w*|look[- ]?out circular|wil(?:l)?ful defaulter|proclaimed offender)\b/i],
+  // "ED" (Enforcement Directorate) only in capitals, so the English word "ed" never counts.
+  ['ENFORCEMENT_ACTION', /\bED\b(?:'s)?\s+(?:raids?|search(?:es|ed)?|attach\w*|seiz\w*|summons?\w*|arrests?\w*|tells|case|probe|files?|chargesheet)/],
   ['DIRECTOR_DISQUALIFICATION', /\b(disqualified director|director disqualification|struck[- ]off)\b/i],
 ];
 
@@ -64,10 +66,10 @@ export interface MediaClassification {
 }
 
 export function classifyMedia(text: string, sourceTier: number): MediaClassification {
-  const adverseTopics = ADVERSE_PATTERNS.filter(([, re]) => re.test(text)).map(([t]) => t);
+  const adverseTopics = [...new Set(ADVERSE_PATTERNS.filter(([, re]) => re.test(text)).map(([t]) => t))];
   if (adverseTopics.length) {
     const authoritative = sourceTier <= 3 && /\b(convicted|found guilty|order(?:ed)? (?:to|against)|penalty imposed|debarred|disqualified)\b/i.test(text);
-    const severe = adverseTopics.some((t) => ['SANCTIONS', 'ENFORCEMENT_ACTION', 'FRAUD_ALLEGATION', 'DIRECTOR_DISQUALIFICATION'].includes(t));
+    const severe = adverseTopics.some((t) => ['SANCTIONS', 'ENFORCEMENT_ACTION', 'FRAUD_ALLEGATION', 'FINANCIAL_MISCONDUCT', 'DIRECTOR_DISQUALIFICATION'].includes(t));
     return {
       category: 'POTENTIAL_ADVERSE',
       adverseTopics,

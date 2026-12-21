@@ -197,6 +197,20 @@ export default async function ExternalPage({ params, searchParams }: { params: P
                     skipped {k.key}: {k.reason}
                   </span>
                 ))}
+                {(() => {
+                  // Older searches have no per-source counts. A source that failed is already listed as skipped.
+                  const sources = (s.summary as { sources?: Record<string, { returned: number; kept: number }> }).sources;
+                  if (!sources) return null;
+                  const failed = new Set(((s.summary as { skipped?: Array<{ key: string }> }).skipped ?? []).map((k) => k.key));
+                  const none = Object.entries(sources).filter(([k, v]) => v.returned === 0 && !failed.has(k)).map(([k]) => k);
+                  const noneKept = Object.entries(sources).filter(([, v]) => v.returned > 0 && v.kept === 0).map(([k, v]) => `${k} (${v.returned} returned, none about this client)`);
+                  return (
+                    <>
+                      {none.length ? <span className="text-ink-400">no results: {none.join(', ')}</span> : null}
+                      {noneKept.length ? <span className="text-ink-400">nothing kept: {noneKept.join(', ')}</span> : null}
+                    </>
+                  );
+                })()}
               </li>
             ))}
           </ul>

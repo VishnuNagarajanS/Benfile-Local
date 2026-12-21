@@ -7,9 +7,10 @@ import { hypervergeProvider } from './providers/hyperverge';
 import { indiconnectProvider } from './providers/indiconnect';
 import { mapplsProvider } from './providers/mappls';
 import { setuBavProvider } from './providers/setu';
+import { decentroProvider } from './providers/decentro';
 import { envSet, type CheckKey, type VerificationProvider } from './types';
 
-export const VERIFICATION_PROVIDERS: VerificationProvider[] = [setuBavProvider, hypervergeProvider, mapplsProvider, indiconnectProvider];
+export const VERIFICATION_PROVIDERS: VerificationProvider[] = [setuBavProvider, hypervergeProvider, mapplsProvider, indiconnectProvider, decentroProvider];
 
 export const ALL_CHECKS: CheckKey[] = ['PAN', 'MOBILE', 'BANK_ACCOUNT', 'ADDRESS', 'EMPLOYMENT', 'GST', 'CREDIT_REPORT', 'DOCUMENT_OCR'];
 

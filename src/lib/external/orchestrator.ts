@@ -34,6 +34,8 @@ export interface OrchestrationResult {
   findings: ResolvedFinding[];
   /** `connectorKey:recordId` of records scored NOT_A_MATCH and left out. */
   droppedRecords: string[];
+  /** Per connector that ran: records the provider returned and how many were kept (so "found nothing" is visible). */
+  sourceCounts: Record<string, { returned: number; kept: number }>;
   summary: Record<string, number>;
 }
 
@@ -123,6 +125,9 @@ export async function runExternalSearch(
   const seen = new Set<string>();
   const findings: ResolvedFinding[] = [];
   const droppedRecords: string[] = [];
+  const sourceCounts: OrchestrationResult['sourceCounts'] = {};
+  for (const key of connectorsRun) sourceCounts[key] = { returned: 0, kept: 0 };
+  for (const { c } of raw) sourceCounts[c.key] = { returned: (sourceCounts[c.key]?.returned ?? 0) + 1, kept: 0 };
   for (const { c, f } of raw) {
     const k = `${c.key}:${f.recordId}`;
     const uk = f.url ? `url:${f.url}` : k;
@@ -168,7 +173,8 @@ export async function runExternalSearch(
   summary.adverse = findings.filter((f) => f.category === 'POTENTIAL_ADVERSE').length;
   summary.lowConfidence = findings.filter((f) => f.match.status === 'LOW_CONFIDENCE').length;
   summary.droppedNotAMatch = droppedRecords.length;
-  return { subject, connectorsRun, connectorsSkipped, findings, droppedRecords, summary };
+  for (const f of findings) if (sourceCounts[f.connectorKey]) sourceCounts[f.connectorKey].kept++;
+  return { subject, connectorsRun, connectorsSkipped, findings, droppedRecords, sourceCounts, summary };
 }
 
 /**

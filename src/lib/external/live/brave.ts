@@ -13,6 +13,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { SubjectIdentity } from '@/lib/engines/entity-resolution';
+import { searchNameForms } from '@/lib/engines/normalize';
 import { asArray, asRecord, asString, httpRequest, pick, setRateLimit } from '@/lib/integrations/http';
 import type { ConnectorContext, ExternalConnector, RawFinding } from '../types';
 import { subjectTextMatcher, type SubjectTextMatcher } from './text-match';
@@ -30,12 +31,17 @@ export interface BraveOptions {
 
 const rid = (...parts: string[]) => createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 12);
 
-/** Quoted full name plus the strongest public corroborator we hold. */
+/**
+ * Quoted name plus the strongest public corroborator we hold. With a middle name the query accepts either form,
+ * ("Nandan Mohanrao Nilekani" OR "Nandan Nilekani"), because the press and most pages drop Indian middle names.
+ * Each result is still scored only on what its own text says (text-match accepts both forms).
+ */
 export function buildQuery(s: SubjectIdentity): string | null {
-  const name = s.fullName?.trim();
-  if (!name) return null;
+  const forms = searchNameForms(s.fullName);
+  if (!forms.length) return null;
+  const name = forms.length === 1 ? `"${forms[0]}"` : `(${forms.map((f) => `"${f}"`).join(' OR ')})`;
   const extra = s.employers[0] ?? s.cities[0] ?? s.occupation ?? '';
-  return extra ? `"${name}" "${extra}"` : `"${name}"`;
+  return extra ? `${name} "${extra}"` : name;
 }
 
 /** ISO date from Brave's page_age / age fields when parseable. */

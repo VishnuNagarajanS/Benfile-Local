@@ -11,7 +11,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { SubjectIdentity } from '@/lib/engines/entity-resolution';
-import { compareNames } from '@/lib/engines/normalize';
+import { compareNames, searchNameForms } from '@/lib/engines/normalize';
 import { asArray, asRecord, asString, httpRequest, pick, setRateLimit } from '@/lib/integrations/http';
 import type { ConnectorContext, EntityRole, ExternalConnector, RawFinding } from '../types';
 
@@ -81,13 +81,30 @@ export function parseCases(payload: unknown): CourtCase[] {
   });
 }
 
-function roleFor(name: string, c: CourtCase): { role: EntityRole; matchedName: string | null } {
-  const strong = (v: string) => compareNames(name, v).status !== 'MISMATCH';
-  const p = c.petitioners.find(strong);
-  if (p) return { role: 'PETITIONER', matchedName: p };
-  const r = c.respondents.find(strong);
-  if (r) return { role: 'RESPONDENT', matchedName: r };
-  return { role: 'UNKNOWN', matchedName: null };
+/** "Nirav Modi and Anr", "Vivek Rae & Ors." -> the named party alone. */
+export function cleanPartyName(v: string): string {
+  return v.replace(/\s*(?:&|\band\b)\s*(?:anr|ors|others|another)\.?\s*$/i, '').trim();
+}
+
+/**
+ * The party that best matches the searched name, wherever it is listed. Cases often list relatives
+ * ("Utkarsha Vijay Mallya vs Shri. Vijay Mallya"), so the first loose match is not good enough:
+ * an exact match beats a partial one, and a higher name score beats a lower one.
+ */
+export function roleFor(name: string, c: CourtCase): { role: EntityRole; matchedName: string | null } {
+  const rank = { MATCH: 2, PARTIAL_MATCH: 1, MISMATCH: -1, NOT_AVAILABLE: -1 } as const;
+  let best: { role: EntityRole; matchedName: string; r: number; score: number } | null = null;
+  const consider = (role: EntityRole, party: string) => {
+    const cmp = compareNames(name, cleanPartyName(party));
+    const r = rank[cmp.status];
+    if (r < 0) return;
+    const score = cmp.score ?? 0;
+    if (!best || r > best.r || (r === best.r && score > best.score)) best = { role, matchedName: party, r, score };
+  };
+  for (const p of c.petitioners) consider('PETITIONER', p);
+  for (const p of c.respondents) consider('RESPONDENT', p);
+  const b = best as { role: EntityRole; matchedName: string } | null;
+  return b ? { role: b.role, matchedName: b.matchedName } : { role: 'UNKNOWN', matchedName: null };
 }
 
 export function eCourtsConnector(o: ECourtsOptions): ExternalConnector {
@@ -104,13 +121,24 @@ export function eCourtsConnector(o: ECourtsOptions): ExternalConnector {
     async searchLegalRecords(s: SubjectIdentity, ctx: ConnectorContext): Promise<RawFinding[]> {
       const name = s.fullName?.trim();
       if (!name) return [];
-      const res = await httpRequest(`${base}/api/partner/search`, {
-        provider: 'ecourts',
-        headers: { authorization: `Bearer ${o.apiToken}` },
-        query: { [o.searchParam ?? 'query']: name, limit: Math.min(ctx.maxResults, 50), page: 1 },
-        fetchImpl: o.fetchImpl,
-      });
-      return parseCases(res.data).map((c) => {
+      // Cause lists often drop the middle name: with one, also search first + last name (one extra paid search) and merge.
+      const cases: CourtCase[] = [];
+      const seen = new Set<string>();
+      for (const q of searchNameForms(name)) {
+        const res = await httpRequest(`${base}/api/partner/search`, {
+          provider: 'ecourts',
+          headers: { authorization: `Bearer ${o.apiToken}` },
+          query: { [o.searchParam ?? 'query']: q, limit: Math.min(ctx.maxResults, 50), page: 1 },
+          fetchImpl: o.fetchImpl,
+        });
+        for (const c of parseCases(res.data)) {
+          const k = c.cnr ?? c.caseNumber ?? `${c.title}|${c.court ?? ''}`;
+          if (seen.has(k)) continue;
+          seen.add(k);
+          cases.push(c);
+        }
+      }
+      return cases.map((c) => {
         const { role, matchedName } = roleFor(name, c);
         const id = c.cnr ?? c.caseNumber ?? rid(c.title, c.court ?? '');
         return {
@@ -122,7 +150,7 @@ export function eCourtsConnector(o: ECourtsOptions): ExternalConnector {
           publishedAt: c.filingDate,
           sourceName: 'eCourtsIndia partner API',
           // Score against the party actually named on the case, never the searched name itself.
-          candidate: { name: matchedName ?? c.petitioner ?? c.respondent ?? '(party not named)', city: c.district },
+          candidate: { name: (matchedName && cleanPartyName(matchedName)) || c.petitioner || c.respondent || '(party not named)', city: c.district },
           data: { cnr: c.cnr, caseNumber: c.caseNumber, court: c.court, caseType: c.caseType, petitioner: c.petitioner, respondent: c.respondent, petitioners: c.petitioners.slice(0, 10), respondents: c.respondents.slice(0, 10), filingDate: c.filingDate, status: c.status, nextHearing: c.nextHearing, lastOrderDate: c.lastOrderDate, orderLink: c.url },
           entityRole: role,
           category: 'LEGAL',

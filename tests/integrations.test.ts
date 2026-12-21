@@ -235,9 +235,14 @@ describe('live registry composition', () => {
 describe('Brave connectors', () => {
   it('builds a quoted query with one corroborator and never includes identifiers', () => {
     const q = buildQuery(subject)!;
-    expect(q.startsWith(`"${subject.fullName}"`)).toBe(true);
+    expect(q.startsWith(`("${subject.fullName}" OR "Rohan Mehta")`)).toBe(true);
     expect(q).not.toMatch(/@|\d{10}/);
     expect(buildQuery({ ...subject, fullName: null })).toBeNull();
+  });
+  it('accepts the name without its middle name, but not a trailing initial as a surname', () => {
+    expect(buildQuery({ ...subject, fullName: 'Nandan Mohanrao Nilekani', employers: ['Infosys Limited'] })).toBe('("Nandan Mohanrao Nilekani" OR "Nandan Nilekani") "Infosys Limited"');
+    expect(buildQuery({ ...subject, fullName: 'Ratan Tata', employers: ['Tata Sons'] })).toBe('"Ratan Tata" "Tata Sons"');
+    expect(buildQuery({ ...subject, fullName: 'Vishnu Nagarajan S', employers: [] , cities: [], occupation: null })).toBe('"Vishnu Nagarajan S"');
   });
   it('maps web results to WEB_MENTION findings', async () => {
     const { fetchImpl, calls } = fakeFetch(() => ({ body: { web: { results: [{ title: `${subject.fullName} - profile page`, url: 'https://example.org/p', description: 'About the person', page_age: '2026-01-05T00:00:00Z', profile: { name: 'Example' } }, { title: 'no url' }] } } }));
@@ -358,6 +363,16 @@ describe('eCourtsIndia connector', () => {
     const { fetchImpl, calls } = fakeFetch(() => ({ body: [] }));
     await eCourtsConnector({ apiToken: 't', fetchImpl, searchParam: 'litigant' }).searchLegalRecords!(subject, ctx);
     expect(calls[0].url).toContain('?litigant=');
+  });
+  it('with a middle name, also searches first + last name and merges cases without duplicates', async () => {
+    const { fetchImpl, calls } = fakeFetch((url) => ({ body: url.includes('Mohanrao') ? [{ cnr: 'A1', title: 'X vs Nandan Mohanrao Nilekani', petitioner: 'X', respondent: 'Nandan Mohanrao Nilekani' }] : [{ cnr: 'A1', title: 'dup' }, { cnr: 'B2', title: 'Y vs Nandan Nilekani', petitioner: 'Y', respondent: 'Nandan Nilekani' }] }));
+    const f = await eCourtsConnector({ apiToken: 't', fetchImpl }).searchLegalRecords!({ ...subject, fullName: 'Nandan Mohanrao Nilekani' }, ctx);
+    expect(calls.map((c) => decodeURIComponent(new URL(c.url).searchParams.get('query')!))).toEqual(['Nandan Mohanrao Nilekani', 'Nandan Nilekani']);
+    expect(f.map((x) => x.recordId)).toEqual(['case:A1', 'case:B2']);
+    expect(f[1].entityRole).toBe('RESPONDENT');
+    const two = fakeFetch(() => ({ body: [] }));
+    await eCourtsConnector({ apiToken: 't', fetchImpl: two.fetchImpl }).searchLegalRecords!({ ...subject, fullName: 'Ratan Tata' }, ctx);
+    expect(two.calls).toHaveLength(1);
   });
 });
 

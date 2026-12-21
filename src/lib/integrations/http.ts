@@ -83,7 +83,7 @@ export function resetRateLimits() {
 
 /* ---------------- Secrets hygiene ---------------- */
 
-const SECRET_HEADER_RE = /^(authorization|x-api-key|x-subscription-token|x-client-secret|service-key|authkey|api-key)$/i;
+const SECRET_HEADER_RE = /^(authorization|x-api-key|x-subscription-token|x-client-secret|client_secret|module_secret|provider_secret|service-key|authkey|api-key)$/i;
 
 function scrub(text: string, headers: Record<string, string>): string {
   let out = text;

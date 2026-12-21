@@ -3,7 +3,7 @@
  * Names collide; a match is only as strong as the corroborating attributes.
  * Never merges on name alone; never uses sensitive personal characteristics.
  */
-import { compareNames, normalizeCity, normalizeName } from './normalize';
+import { compareDob, compareNames, normalizeCity, normalizeName } from './normalize';
 import { hashIdentifier, normalizeEmail, normalizePhone } from '@/lib/security/masking';
 
 export type MatchStatus = 'CONFIRMED' | 'HIGH_CONFIDENCE' | 'POSSIBLE_MATCH' | 'LOW_CONFIDENCE' | 'NOT_A_MATCH';
@@ -110,6 +110,10 @@ export function resolveEntity(subject: SubjectIdentity, cand: CandidateAttribute
   if (nm.status === 'MATCH') {
     score += w.nameExact;
     reasons.push('Name exact match');
+  } else if (nm.status === 'PARTIAL_MATCH' && nm.middleOmitted) {
+    // "Nandan Nilekani" for "Nandan Mohanrao Nilekani": the usual public form of an Indian name, nearly as strong as exact.
+    score += w.nameExact - 5;
+    reasons.push('Name match (middle name omitted on one record)');
   } else if (nm.status === 'PARTIAL_MATCH') {
     score += w.namePartial;
     reasons.push('Name partial match');
@@ -152,14 +156,17 @@ export function resolveEntity(subject: SubjectIdentity, cand: CandidateAttribute
       reasons.push('Phone match');
     } else gaps.push('phone');
   }
-  if (cand.dob && subject.dob) {
-    if (cand.dob.slice(0, 10) === subject.dob.slice(0, 10)) {
-      score += w.dob;
-      reasons.push('Date of birth match');
-    } else {
-      score -= 30;
-      reasons.push('Date of birth differs');
-    }
+  // Providers write dates differently (ISO, dd/mm/yyyy, year only): compare the dates, not the strings.
+  const dob = compareDob(subject.dob, cand.dob);
+  if (dob === 'FULL') {
+    score += w.dob;
+    reasons.push('Date of birth match');
+  } else if (dob === 'PARTIAL') {
+    score += Math.round(w.dob / 2);
+    reasons.push('Date of birth partial match (year / month only on one record)');
+  } else if (dob === 'DIFFERS') {
+    score -= 30;
+    reasons.push('Date of birth differs');
   }
   if (cand.website && subject.websites?.some((s) => s.replace(/^https?:\/\/(www\.)?/, '').toLowerCase() === cand.website!.replace(/^https?:\/\/(www\.)?/, '').toLowerCase())) {
     score += w.website;

@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import type { SubjectIdentity } from '@/lib/engines/entity-resolution';
 import { asArray, asNumber, asRecord, asString, httpRequest, pick, setRateLimit } from '@/lib/integrations/http';
 import type { ConnectorContext, ExternalConnector, RawFinding } from '../types';
+import { compareDob } from '@/lib/engines/normalize';
 import { candidateFromText } from './text-candidate';
 
 const BASE_URL = 'https://api.dilisense.com/v1';
@@ -138,17 +139,21 @@ export function dilisenseConnector(o: DilisenseOptions): ExternalConnector {
       const screenedAt = ctx.now.toISOString();
       const sanction = records.filter((r) => r.sourceType !== 'PEP');
       const pep = records.filter((r) => r.sourceType === 'PEP' || !!r.pepType);
+      // The record scored against the client: one carrying the client's date of birth when present, else the first.
+      const best = (rs: DilisenseRecord[]) => rs.find((r) => r.dobs.some((d) => compareDob(d, s.dob) === 'FULL')) ?? rs.find((r) => r.dobs.some((d) => compareDob(d, s.dob) === 'PARTIAL')) ?? rs[0];
+      const sBest = best(sanction);
+      const pBest = best(pep);
       const summarise = (rs: DilisenseRecord[]) => rs.slice(0, 10).map((r) => ({ sourceType: r.sourceType, sourceId: r.sourceId, name: r.name, entityType: r.entityType, pepType: r.pepType, aliases: r.aliases.slice(0, 5), dobs: r.dobs, citizenship: r.citizenship, sanctionDetails: r.sanctionDetails.slice(0, 3) }));
       return [
         {
           recordId: `sanctions:${rid(name, screenedAt.slice(0, 10))}`,
           resultType: 'SANCTIONS_SCREEN',
           title: sanction.length ? `Sanctions / criminal watchlist screen - ${sanction.length} potential match${sanction.length === 1 ? '' : 'es'}` : 'Sanctions / criminal watchlist screen - no match',
-          excerpt: sanction.length ? `Potential matches: ${sanction.slice(0, 3).map((r) => `${r.name} (${r.sourceType}${r.sourceId ? `, ${r.sourceId}` : ''})`).join('; ')}. Name similarity is not identity - review the match reasons.` : `Screened "${name}" against Dilisense sanctions, criminal and watch lists (${totalHits} hits). No potential matches.`,
+          excerpt: sanction.length ? `Potential matches: ${sanction.slice(0, 3).map((r) => `${r.name} (${r.sourceType}${r.sourceId ? `, ${r.sourceId}` : ''})`).join('; ')}. Name similarity is not identity - review the match reasons.` : `Screened "${name}" against Dilisense sanctions, criminal and watch lists. No potential matches.${pep.length ? ` (${pep.length} PEP record${pep.length === 1 ? '' : 's'} returned by the same check ${pep.length === 1 ? 'is' : 'are'} shown in the PEP screen.)` : ''}`,
           url: null,
           publishedAt: null,
           sourceName: 'Dilisense',
-          candidate: { name: sanction[0]?.name ?? name, dob: sanction[0]?.dobs[0] ?? null },
+          candidate: { name: sBest?.name ?? name, dob: sBest?.dobs.find((d) => compareDob(d, s.dob) !== 'DIFFERS') ?? sBest?.dobs[0] ?? null },
           data: { hits: sanction.length, totalHits, screenedAt, matches: summarise(sanction) },
           officialRecordMatch: sanction.length === 0,
           category: 'REGULATORY',
@@ -161,7 +166,7 @@ export function dilisenseConnector(o: DilisenseOptions): ExternalConnector {
           url: null,
           publishedAt: null,
           sourceName: 'Dilisense',
-          candidate: { name: pep[0]?.name ?? name, dob: pep[0]?.dobs[0] ?? s.dob },
+          candidate: { name: pBest?.name ?? name, dob: pBest ? (pBest.dobs.find((d) => compareDob(d, s.dob) !== 'DIFFERS') ?? pBest.dobs[0] ?? null) : s.dob },
           data: { hits: pep.length, screenedAt, matches: summarise(pep) },
           officialRecordMatch: pep.length === 0,
           category: 'REGULATORY',

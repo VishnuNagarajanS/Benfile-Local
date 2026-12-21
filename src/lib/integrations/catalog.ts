@@ -83,6 +83,7 @@ const E = {
   casparserSelf: ['CAS_PARSER_SERVICE_URL', 'CAS_PARSER_SERVICE_TOKEN'],
   landlens: ['LANDLENS_API_KEY'],
   brave: ['BRAVE_SEARCH_API_KEY'],
+  decentro: ['DECENTRO_CLIENT_ID', 'DECENTRO_CLIENT_SECRET'],
 };
 
 export const INTEGRATION_CATALOG: IntegrationEntry[] = [
@@ -96,6 +97,8 @@ export const INTEGRATION_CATALOG: IntegrationEntry[] = [
   { id: '1.7', category: 'KYC_IDENTITY', name: 'Mobile Verification', provider: 'HyperVerge', purpose: 'Mobile-number account detection and identity signals.', module: 'VERIFICATION_INGEST', implementation: 'LIVE_CLIENT', envVars: E.hyperverge, endpoint: 'POST https://ind-thomas.hyperverge.co/v1/mobileLookup', docsUrl: 'https://documentation.hyperverge.co/api-reference/', sandbox: 'Provider onboarding.' },
   { id: '1.8', category: 'KYC_IDENTITY', name: 'Email OTP Verification', provider: 'MSG91', purpose: 'Email ownership via OTP (client portal).', module: 'CLIENT_PORTAL', implementation: 'LIVE_CLIENT', envVars: ['MSG91_AUTHKEY'], docsUrl: 'https://docs.msg91.com/otp-widget', sandbox: 'Provider account required.' },
   { id: '1.9', category: 'KYC_IDENTITY', name: 'Address Verification', provider: 'Mappls', purpose: 'Geographic validity and consistency of a declared address.', module: 'VERIFICATION_INGEST', implementation: 'LIVE_CLIENT', envVars: ['MAPPLS_CLIENT_ID', 'MAPPLS_CLIENT_SECRET'], altEnvVars: ['MAPPLS_REST_KEY'], docsUrl: 'https://developer.mappls.com/documentation/sdk/rest-apis/mappls-reserved-apis/mappls-location-verification-api/readme', sandbox: 'Requires Mappls account.' },
+  { id: '1.10', category: 'KYC_IDENTITY', name: 'PAN Verification (Decentro)', provider: 'Decentro', purpose: 'PAN status with name and DOB match (PAN_COMPARE).', module: 'VERIFICATION_INGEST', implementation: 'LIVE_CLIENT', envVars: E.decentro, endpoint: 'POST /kyc/public_registry/validate', docsUrl: 'https://docs.decentro.tech/reference/kyc-and-onboarding-api-reference-identities-verification-services-customer-verification-validate-api', sandbox: 'https://in.staging.decentro.tech (DECENTRO_ENV=production for live).', consent: 'consent "Y" + purpose sent on every call; runs only under client consent.' },
+  { id: '1.11', category: 'KYC_IDENTITY', name: 'Bank Account Verification (Decentro)', provider: 'Decentro', purpose: 'Penny drop with account-holder name and name match.', module: 'VERIFICATION_INGEST', implementation: 'LIVE_CLIENT', envVars: E.decentro, endpoint: 'POST /v3/banking/money_transfer/validate_bank_account', docsUrl: 'https://docs.decentro.tech/reference/validate-bank-account-v3', sandbox: 'https://in.staging.decentro.tech' },
 
   /* ---------------- 2. Banking & Financial ---------------- */
   { id: '2.1', category: 'BANKING_FINANCIAL', name: 'Bank Account Verification', provider: 'Setu', purpose: 'Penny drop: verification status, account-holder name, reference.', module: 'VERIFICATION_INGEST', implementation: 'LIVE_CLIENT', envVars: E.setu('BAV'), endpoint: 'POST /api/verify/ban (sync), POST /api/verify/ban/async', docsUrl: 'https://docs.setu.co/data/bav/penny-drop/quickstart', sandbox: 'https://dg-sandbox.setu.co' },
@@ -112,6 +115,7 @@ export const INTEGRATION_CATALOG: IntegrationEntry[] = [
   { id: '3.2', category: 'CREDIT', name: 'Credit Report', provider: 'TransUnion CIBIL', purpose: 'Full credit report and history.', module: 'VERIFICATION_INGEST', implementation: 'INTEGRATION_POINT', envVars: ['CIBIL_MEMBER_CODE', 'CIBIL_API_KEY'], docsUrl: 'https://apimarketplace.transunioncibil.com/', sandbox: 'UAT after KAM approval.', consent: 'Bureau consent required.' },
   { id: '3.3', category: 'CREDIT', name: 'Credit Risk', provider: 'TransUnion CIBIL', purpose: 'Risk scores incl. new-to-credit.', module: 'VERIFICATION_INGEST', implementation: 'INTEGRATION_POINT', envVars: ['CIBIL_MEMBER_CODE', 'CIBIL_API_KEY'], docsUrl: 'https://apimarketplace.transunioncibil.com/', sandbox: 'UAT after KAM approval.', consent: 'Bureau consent required.' },
   { id: '3.4', category: 'CREDIT', name: 'Commercial Credit', provider: 'CRIF High Mark', purpose: 'Business credit information.', module: 'VERIFICATION_INGEST', implementation: 'INTEGRATION_POINT', envVars: ['CRIF_USER_ID', 'CRIF_API_KEY'], docsUrl: 'https://www.crifhighmark.com/', sandbox: 'Contact CRIF.' },
+  { id: '3.5', category: 'CREDIT', name: 'Credit Report Summary (Decentro)', provider: 'Decentro (Equifax)', purpose: 'Bureau score and account summary by PAN + mobile.', module: 'VERIFICATION_INGEST', implementation: 'LIVE_CLIENT', envVars: E.decentro, endpoint: 'POST /v2/financial_services/credit_bureau/credit_report/summary', docsUrl: 'https://docs.decentro.tech/reference/financial_api-generate-credit-report', sandbox: 'https://in.staging.decentro.tech', consent: 'Bureau pull needs explicit client consent; also needs DECENTRO_CREDIT_INQUIRY_PURPOSE.' },
 
   /* ---------------- 4. Employment ---------------- */
   { id: '4.1', category: 'EMPLOYMENT', name: 'UAN Verification', provider: 'Attestr', purpose: 'UAN validity, employee name, employer, member ID, joining/exit dates.', module: 'VERIFICATION_INGEST', implementation: 'INTEGRATION_POINT', envVars: E.attestr, endpoint: 'POST https://api.attestr.com/api/v2/public/checkx/epfo/uan', docsUrl: 'https://docs.attestr.com/attestr-docs/epfo-uan-verification-employment-history-api', sandbox: 'Not specified.', consent: 'Explicit, verifiable consent under Attestr DPDP V3.' },
@@ -131,6 +135,7 @@ export const INTEGRATION_CATALOG: IntegrationEntry[] = [
   { id: '5.6', category: 'CORPORATE_TAX', name: 'GSTIN Details', provider: 'HyperVerge', purpose: 'GSTIN business details.', module: 'EXTERNAL_INTELLIGENCE', implementation: 'INTEGRATION_POINT', envVars: E.hyperverge, docsUrl: 'https://documentation.hyperverge.co/api-reference/india_api/', sandbox: 'Not specified.' },
   { id: '5.7', category: 'CORPORATE_TAX', name: 'Udyam / MSME Verification', provider: 'Indiconnect', purpose: 'Udyam registration details without OTP.', module: 'EXTERNAL_INTELLIGENCE', implementation: 'INTEGRATION_POINT', envVars: E.indiconnect, endpoint: 'POST https://api.staging.indiconnect.in/idverifygr/verification (GraphQL)', docsUrl: 'https://developer.indiconnect.in/31360625e0', sandbox: 'Staging endpoint with test credentials.' },
   { id: '5.8', category: 'CORPORATE_TAX', name: 'GST Verification (Indiconnect)', provider: 'Indiconnect', purpose: 'GST registration status, legal / trade name and constitution by GSTIN.', module: 'VERIFICATION_INGEST', implementation: 'LIVE_CLIENT', envVars: E.indiconnect, endpoint: 'POST https://api.staging.indiconnect.in/idverifygr/verification (gstVerify)', docsUrl: 'https://developer.indiconnect.in/45398420e0', sandbox: 'Staging URL public; production URL via INDICONNECT_BASE_URL after onboarding.' },
+  { id: '5.9', category: 'CORPORATE_TAX', name: 'GSTIN Verification (Decentro)', provider: 'Decentro', purpose: 'GST registration status and names by GSTIN.', module: 'VERIFICATION_INGEST', implementation: 'LIVE_CLIENT', envVars: E.decentro, endpoint: 'POST /kyc/public_registry/validate (GSTIN)', docsUrl: 'https://docs.decentro.tech/reference/kyc-and-onboarding-api-reference-identities-verification-services-customer-verification-validate-api', sandbox: 'https://in.staging.decentro.tech' },
 
   /* ---------------- 6. AML & Compliance ---------------- */
   { id: '6.1', category: 'AML_COMPLIANCE', name: 'AML Screening', provider: 'Dilisense', purpose: 'Sanctions, PEP, criminal and warning lists in one checkIndividual call.', module: 'EXTERNAL_INTELLIGENCE', implementation: 'LIVE_CONNECTOR', connectorKey: 'dilisense', supersedesSandbox: 'sanctions-sandbox', envVars: ['DILISENSE_API_KEY'], endpoint: 'GET https://api.dilisense.com/v1/checkIndividual', docsUrl: 'https://developers.dilisense.com/', sandbox: 'Free developer tier - 100 requests / month.' },
@@ -191,8 +196,31 @@ export function isConfigured(entry: IntegrationEntry, env: Env = process.env): b
   return all(entry.envVars) || all(entry.altEnvVars);
 }
 
+/**
+ * Contract-only entries become LIVE once their JSON spec env var is set as well
+ * (src/lib/verification/providers/configured.ts runs them from that spec).
+ */
+export const CONTRACT_SPEC_VAR: Record<string, string> = {
+  '1.1': 'PROTEAN_PAN_SPEC',
+  '2.6': 'PERFIOS_SPEC',
+  '3.1': 'CIBIL_SPEC',
+  '3.2': 'CIBIL_SPEC',
+  '3.3': 'CIBIL_SPEC',
+  '3.4': 'CRIF_SPEC',
+  '4.4': 'SCOFIT_SPEC',
+  '4.7': 'SCOFIT_SPEC',
+  '4.6': 'FASTKYC_SPEC',
+};
+
 export function integrationStatus(entry: IntegrationEntry, env: Env = process.env): IntegrationStatus {
-  if (isConfigured(entry, env)) return entry.implementation === 'PORTAL_ONLY' ? 'MANUAL' : entry.implementation === 'INTEGRATION_POINT' ? 'INGEST_ONLY' : 'LIVE';
+  if (isConfigured(entry, env)) {
+    if (entry.implementation === 'PORTAL_ONLY') return 'MANUAL';
+    if (entry.implementation === 'INTEGRATION_POINT') {
+      const spec = CONTRACT_SPEC_VAR[entry.id];
+      return spec && env[spec]?.trim() ? 'LIVE' : 'INGEST_ONLY';
+    }
+    return 'LIVE';
+  }
   if (entry.implementation === 'PORTAL_ONLY') return 'MANUAL';
   if (entry.supersedesSandbox) return 'SANDBOX_FALLBACK';
   return 'NOT_CONFIGURED';
@@ -200,7 +228,7 @@ export function integrationStatus(entry: IntegrationEntry, env: Env = process.en
 
 export const STATUS_LABEL: Record<IntegrationStatus, string> = {
   LIVE: 'Live',
-  INGEST_ONLY: 'Keys set - webhook ingest only',
+  INGEST_ONLY: 'Keys set - add the API spec (or use webhook ingest)',
   SANDBOX_FALLBACK: 'Sandbox fallback',
   NOT_CONFIGURED: 'Not configured',
   MANUAL: 'Manual / portal',
