@@ -11,7 +11,7 @@ import { checkAvailability, providerFor, VERIFICATION_PROVIDERS } from '@/lib/ve
 import { assertInputs, MissingInputError, type CheckContext, type VerificationInputs } from '@/lib/verification/types';
 import { aaFragment, parseAaSession, parseBav, parseSetuEkyc, setuBavProvider } from '@/lib/verification/providers/setu';
 import { decentroProvider, fetchDecentroDigilocker, parseBankValidation, parseCreditReport, parseMobileToEpfo, startDecentroDigilocker } from '@/lib/verification/providers/decentro';
-import { callbackUrl, digilockerVia, flowConfigured } from '@/lib/verification/portal-flows';
+import { callbackUrl, digilockerVia, flowConfigured, portalFlowError } from '@/lib/verification/portal-flows';
 import { hypervergeProvider, parseVerifyPan } from '@/lib/verification/providers/hyperverge';
 import { indiconnectProvider, parseGst, uanHistoryQuery } from '@/lib/verification/providers/indiconnect';
 import { mapplsProvider, parseGeocode, resetMapplsToken } from '@/lib/verification/providers/mappls';
@@ -474,6 +474,18 @@ describe('Decentro', () => {
     expect(flowConfigured('digilocker', env)).toBe(true);
     expect(callbackUrl('https://x.app/', 'digilocker', 'S1', env)).toBe('https://x.app/api/connect/digilocker/callback?state=S1');
     expect(callbackUrl('https://x.app', 'digilocker', 'S1', { DIGILOCKER_CLIENT_ID: 'a', DIGILOCKER_CLIENT_SECRET: 'b' })).toBe('https://x.app/api/connect/digilocker/callback');
+  });
+
+  it('DigiLocker: a localhost callback is refused before calling Decentro (its gateway answers a bare 403)', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => ({ body: {} }));
+    await expect(startDecentroDigilocker(env, { redirectUrl: 'http://localhost:3000/api/connect/digilocker/callback?state=S', reference: 'c1' }, fetchImpl)).rejects.toThrow(/BENFILE_PUBLIC_URL/);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('portal never shows a raw provider error, only our own plain messages', () => {
+    expect(portalFlowError('digilocker', 'decentro responded 403: <html><head><title>403 Forbidden</title>')).toBe('DigiLocker is not available right now. Please try again later, or upload your documents in the Documents section instead.');
+    expect(portalFlowError('digilocker', 'Please accept Part B (full verification) first.')).toBe('Please accept Part B (full verification) first.');
+    expect(portalFlowError('setu-aa', 'Enter the 10-digit mobile number registered with your bank.')).toMatch(/^Enter the/);
   });
 
   it('DigiLocker: session start, then e-Aadhaar (masked) + issued PAN become a verified fragment', async () => {

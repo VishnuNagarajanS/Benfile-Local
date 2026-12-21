@@ -41,6 +41,16 @@ export function flowConfigured(flow: PortalFlow, env: Env = process.env): boolea
   return msg91Configured(env);
 }
 
+const FLOW_LABEL: Record<PortalFlow, string> = { digilocker: 'DigiLocker', 'setu-ekyc': 'Aadhaar eKYC', 'setu-aa': 'Bank account linking', 'msg91-email': 'E-mail verification' };
+/** Messages written for the person on the portal; anything else (provider errors, HTML bodies) stays in the server log. */
+const CLIENT_FACING = /^(Please |This |Enter the |The code could not be confirmed)/;
+
+/** What the portal shows when a flow cannot start: our own plain messages as they are, provider failures as one calm sentence. */
+export function portalFlowError(flow: PortalFlow, message: string): string {
+  if (CLIENT_FACING.test(message)) return message;
+  return `${FLOW_LABEL[flow]} is not available right now. Please try again later, or upload your documents in the Documents section instead.`;
+}
+
 export const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
 /** Resolve a portal token to its client (null when invalid / revoked / expired). */

@@ -245,6 +245,10 @@ export const decentroConfigured = (env: Env) => !!env.DECENTRO_CLIENT_ID?.trim()
 
 /** Start a DigiLocker session; the person signs in on DigiLocker and is sent back to redirectUrl. */
 export async function startDecentroDigilocker(env: Env, o: { redirectUrl: string; reference: string }, fetchImpl?: typeof fetch): Promise<{ txnId: string; url: string }> {
+  // Decentro's gateway answers a bare 403 to a localhost redirect, so say why instead of sending it.
+  if (/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(o.redirectUrl)) {
+    throw new Error('Decentro DigiLocker needs a public https callback; it refuses localhost. Set BENFILE_PUBLIC_URL to a public address (deployed site or tunnel) to test it.');
+  }
   const res = await httpRequest(`${decentroHost(env)}/v2/kyc/digilocker/initiate_session`, {
     provider: 'decentro',
     headers: headers(env),

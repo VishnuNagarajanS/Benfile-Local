@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { createServiceSupabase, serviceRoleConfigured } from '@/lib/db/service';
 import { rateLimit } from '@/lib/security/rate-limit';
 import { log } from '@/lib/security/logger';
-import { startPortalFlow } from '@/lib/verification/portal-flows';
+import { portalFlowError, startPortalFlow } from '@/lib/verification/portal-flows';
 
 const Body = z.object({ token: z.string().min(16).max(200), flow: z.enum(['digilocker', 'setu-ekyc', 'setu-aa']), vua: z.string().max(20).optional().nullable() });
 
@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
     const url = await startPortalFlow(createServiceSupabase(), { token: parsed.data.token, flow: parsed.data.flow, origin, vua: parsed.data.vua });
     return NextResponse.json({ url });
   } catch (e) {
-    log.warn('portal.connect_failed', { flow: parsed.data.flow, reason: (e as Error).message.slice(0, 120) });
-    return NextResponse.json({ error: (e as Error).message }, { status: 400 });
+    log.warn('portal.connect_failed', { flow: parsed.data.flow, reason: (e as Error).message.slice(0, 160) });
+    return NextResponse.json({ error: portalFlowError(parsed.data.flow, (e as Error).message) }, { status: 400 });
   }
 }
