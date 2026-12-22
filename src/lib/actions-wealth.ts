@@ -15,7 +15,8 @@ import { detectAnomalies } from '@/lib/wealth/anomaly-engine';
 import { detectTriggers } from '@/lib/wealth/triggers';
 import { extractClaims, verifyClaim } from '@/lib/wealth/human-input-engine';
 import { preferencesFromFeedback } from '@/lib/wealth/matching-engine';
-import { fetchApproval, fetchGuidelineValue, fetchRoadWidth, landLensFromEnv, METRES_TO_FEET } from '@/lib/integrations/landlens';
+import { fetchApproval, fetchGuidelineValue, fetchRoadWidth, landLensFromEnv, landLensPaidEnabled, METRES_TO_FEET } from '@/lib/integrations/landlens';
+import { courtCheckPending, fetchApprovalFinding, fetchPlotRecord, fetchReraFinding, MAX_SURVEYS_PER_CHECK, mayOverwrite, mergeFindings, plotFindings, propertyRegisterFromEnv, REGISTER_SOURCE } from '@/lib/integrations/property-register';
 import type { ActionResult } from '@/lib/actions';
 
 async function guard(perm: Permission) {
@@ -597,7 +598,7 @@ export async function refreshRoadWidth(form: FormData): Promise<ActionResult> {
     const projectId = uuid.parse(form.get('projectId'));
     const { db, staff } = await guard('clients:write');
     const ll = landLensFromEnv();
-    if (!ll) throw new Error('LandLens is not configured (LANDLENS_API_KEY).');
+    if (!ll || !landLensPaidEnabled()) throw new Error('Paid LandLens lookups are off (LANDLENS_PAID_LOOKUPS).');
     const { surveyNumber, subDivision, lat, lng } = await loadLandLensProject(db, projectId);
     if (lat === null || lng === null) throw new Error('Set the project latitude / longitude first - road width needs coordinates.');
     const r = await fetchRoadWidth(ll, { lat, lng, surveyNumber, subDivision });
@@ -625,7 +626,7 @@ export async function checkLayoutApproval(form: FormData): Promise<ActionResult>
     const projectId = uuid.parse(form.get('projectId'));
     const { db, staff } = await guard('clients:write');
     const ll = landLensFromEnv();
-    if (!ll) throw new Error('LandLens is not configured (LANDLENS_API_KEY).');
+    if (!ll || !landLensPaidEnabled()) throw new Error('Paid LandLens lookups are off (LANDLENS_PAID_LOOKUPS).');
     const { project, surveyNumber } = await loadLandLensProject(db, projectId);
     const r = await fetchApproval(ll, { approvalNumber: project.approval_number, query: project.approval_number ? null : surveyNumber, district: project.district, village: project.locality ?? project.city, approvalType: 'Layout Approval' });
     await audit(db, { action: 'project.approval.fetch', entityTable: 'projects', entityId: projectId, details: { provider: 'landlens', requestId: r.requestId, approved: r.approved, matches: r.matches } });
@@ -635,6 +636,58 @@ export async function checkLayoutApproval(form: FormData): Promise<ActionResult>
     revalidatePath(`/inventory/${projectId}`);
     revalidatePath('/inventory');
     return r.approved === false ? 'LandLens record says NOT approved - APPROVAL marked as a potential issue.' : 'Approval record found - APPROVAL set to pending review.';
+  });
+}
+
+/**
+ * Read the project's survey numbers, RERA number and approval number in the India Property Register
+ * (catalogue P.1 - P.3) and file what it holds as due-diligence items for review. Results are PENDING or
+ * POTENTIAL_ISSUE, never VERIFIED, and an entry a person made is never replaced.
+ */
+export async function checkLandRecords(form: FormData): Promise<ActionResult> {
+  return wrap(async () => {
+    const projectId = uuid.parse(form.get('projectId'));
+    const { db, staff } = await guard('clients:write');
+    const reg = propertyRegisterFromEnv();
+    if (!reg) throw new Error('India Property Register is not configured (INDIA_PROPERTY_API_KEY).');
+    const { data: project, error } = await db.from('projects').select('id,lat,lng,locality,city,district,state,survey_numbers,approval_number,rera_number').eq('id', projectId).single();
+    if (error || !project) throw new Error(error?.message ?? 'Project not found');
+    const state = String(project.state ?? 'Tamil Nadu');
+    const all = (project.survey_numbers as string[] | null) ?? [];
+    const surveys = all.slice(0, MAX_SURVEYS_PER_CHECK);
+    if (!surveys.length && !project.rera_number && !project.approval_number) throw new Error('Add a survey number, RERA number or approval number to the project first.');
+    const lat = project.lat === null ? null : Number(project.lat);
+    const lng = project.lng === null ? null : Number(project.lng);
+    const [records, rera, approval] = await Promise.all([
+      Promise.all(surveys.map((survey) => fetchPlotRecord(reg, { village: project.locality ?? project.city, survey, district: project.district, state, lat, lng }))),
+      project.rera_number ? fetchReraFinding(reg, { state, regNo: project.rera_number }) : null,
+      project.approval_number ? fetchApprovalFinding(reg, { state, approvalNumber: project.approval_number }) : null,
+    ]);
+    const missing = [...surveys.filter((_, i) => !records[i]).map((s) => `survey ${s}`), ...(project.rera_number && !rera ? ['RERA number'] : []), ...(project.approval_number && !approval ? ['approval number'] : [])];
+    const findings = mergeFindings([...records.flatMap((r, i) => (r ? plotFindings(r, surveys[i]) : [])), ...(rera ? [rera] : []), ...(approval ? [approval] : [])]);
+    await audit(db, { action: 'project.land_records.fetch', entityTable: 'projects', entityId: projectId, details: { provider: 'india-property-register', surveys: surveys.length, plotsFound: records.filter(Boolean).length, rera: !!rera, approval: !!approval, items: findings.map((f) => `${f.itemKey}:${f.status}`) } });
+    const { data: existing, error: ddErr } = await db.from('property_due_diligence').select('item_key,status,finding,source').eq('project_id', projectId);
+    if (ddErr) throw new Error(ddErr.message);
+    const current = new Map((existing ?? []).map((r) => [r.item_key as string, r as { status: string; finding: string | null; source: string | null }]));
+    const write = findings.filter((f) => mayOverwrite(current.get(f.itemKey)));
+    const kept = findings.filter((f) => !write.includes(f));
+    if (write.length) {
+      const { error: upErr } = await db.from('property_due_diligence').upsert(write.map((f) => ({ project_id: projectId, item_key: f.itemKey, status: f.status, finding: f.finding, source: REGISTER_SOURCE, reviewer_id: staff.userId, checked_at: new Date().toISOString() })), { onConflict: 'project_id,item_key' });
+      if (upErr) throw new Error(upErr.message);
+    }
+    revalidatePath(`/inventory/${projectId}`);
+    revalidatePath('/inventory');
+    const label = (k: string) => k.replace(/_/g, ' ');
+    const issues = write.filter((f) => f.status === 'POTENTIAL_ISSUE');
+    return [
+      write.length ? `${write.length} due-diligence item(s) filed for review.` : 'Nothing new to file.',
+      issues.length ? `Possible issues: ${issues.map((f) => label(f.itemKey)).join(', ')}.` : null,
+      kept.length ? `Kept your team's own entries; compare by hand: ${kept.map((f) => `${label(f.itemKey)} (register: ${f.finding.slice(0, 120)})`).join('; ')}.` : null,
+      missing.length ? `Not in the register: ${missing.join(', ')} - this does not mean there is no record.` : null,
+      records.some((r) => r && courtCheckPending(r)) ? 'Court cases are still being looked up - check again in a few minutes.' : null,
+      records.some((r) => r && !plotFindings(r, '').some((f) => f.itemKey === 'PATTA')) ? 'No patta details are held for some surveys - take the patta from the Tamil Nadu eServices portal.' : null,
+      all.length > surveys.length ? `Checked the first ${surveys.length} of ${all.length} survey numbers.` : null,
+    ].filter(Boolean).join(' ');
   });
 }
 

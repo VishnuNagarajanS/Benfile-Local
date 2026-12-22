@@ -86,7 +86,7 @@ describe('registry and inputs', () => {
   });
 
   it('every LIVE_CLIENT catalogue entry is implemented somewhere', () => {
-    const covered = new Set([...VERIFICATION_PROVIDERS.flatMap((p) => p.catalogIds), '1.3', '1.4', '1.8', 'D.6', '2.3', '2.4', '2.5', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6', '8.7', '8.9', '9.10', '9.14', '9.15']);
+    const covered = new Set([...VERIFICATION_PROVIDERS.flatMap((p) => p.catalogIds), '1.3', '1.4', '1.8', 'D.6', '2.3', '2.4', '2.5', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6', '8.7', '8.9', '9.10', '9.14', '9.15', 'P.1', 'P.2', 'P.3']);
     for (const e of INTEGRATION_CATALOG.filter((x) => x.implementation === 'LIVE_CLIENT')) expect(covered.has(e.id), e.id).toBe(true);
     for (const e of INTEGRATION_CATALOG) expect(PRICING[e.id], e.id).toBeDefined();
   });

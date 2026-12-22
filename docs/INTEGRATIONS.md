@@ -34,6 +34,7 @@ process.env (server only)
 | `brave-web` | 10.2 | `BRAVE_SEARCH_API_KEY` | `web-sandbox` | Query = quoted name + one corroborator (employer / city). Identifiers are never sent. |
 | `brave-news` | 10.5 | `BRAVE_SEARCH_API_KEY` | `media-sandbox` | Last 12 months, India, routed through adverse-media classification. |
 | `landlens` | 9.10, 9.14, 9.15 | `LANDLENS_API_KEY` (+ optional `LANDLENS_BASE_URL`) | – | Property side: **Inventory → project → Price intelligence → “Refresh guideline value from LandLens”** writes `guideline_value_per_sqft` and an OFFICIAL_GUIDELINE comparable; Layout intelligence has **Check approval (LandLens)** (ppa_approval → APPROVAL DD item) and **Fetch road width** (road_width → project road widths + ROAD_WIDTH DD item); both land as *pending review*. Tamil Nadu only. |
+| India Property Register client | P.1-P.3 | `INDIA_PROPERTY_API_KEY` | – | **Inventory → project → Check land records**: up to 5 survey numbers, the RERA number and the approval number → DD items as *pending review* or *potential issue*. Never overwrites a person's entry. Projects only, never Client 360 (provider terms). LandLens stays for the free guideline value; its paid lookups need `LANDLENS_PAID_LOOKUPS=true`. EC is not covered. |
 
 ## Live provider clients (src/lib/verification)
 

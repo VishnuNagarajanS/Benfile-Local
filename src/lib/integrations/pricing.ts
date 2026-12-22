@@ -35,7 +35,12 @@ const landlensPaid = (note: string): PricingInfo => ({ tier: 'PAID', price: note
 const brave: PricingInfo = { tier: 'FREE_TIER', price: 'USD 5 free credit / month; then about USD 5 per 1 000 requests', selfServe: true, toObtain: 'Create a subscription at api-dashboard.search.brave.com (card required).' };
 const metaFree: PricingInfo = { tier: 'FREE', price: 'No per-call fee; app review and user OAuth consent required', selfServe: true, toObtain: 'Create a Meta for Developers app, pass app review for the needed permissions, add a client-initiated OAuth flow in the portal.' };
 
+const propertyRegister: PricingInfo = { tier: 'FREE_TIER', price: 'INR 50 free credit; then INR 0.40 per successful call (empty results included); top-ups from INR 500 + GST', selfServe: true, toObtain: 'Sign up at indiapropertyregister.com and create an API key.' };
+
 export const PRICING: Record<string, PricingInfo> = {
+  'P.1': propertyRegister,
+  'P.2': propertyRegister,
+  'P.3': propertyRegister,
   '1.1': { tier: 'PAID', price: 'INR 12 000 / year + GST (INR 14 160) for API registration; 750 free verifications / day, slabs beyond', selfServe: false, toObtain: 'Register with Protean as an approved verification agency (eligibility criteria apply).' },
   '1.2': hvContract,
   '1.3': { tier: 'CONTRACT', price: 'Commercial per-eKYC pricing; no public rate', selfServe: false, toObtain: 'Setu onboarding plus UIDAI AUA/KUA / sub-AUA arrangement.' },

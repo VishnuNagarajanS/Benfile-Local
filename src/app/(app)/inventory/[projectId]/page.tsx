@@ -2,8 +2,9 @@ import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { getStaff } from '@/lib/db/server';
 import { hasPermission } from '@/lib/security/permissions';
-import { checkLayoutApproval, holdPlot, refreshGuidelineValue, refreshRoadWidth, updatePlotPrice, upsertDdItem } from '@/lib/actions-wealth';
-import { landLensFromEnv } from '@/lib/integrations/landlens';
+import { checkLandRecords, checkLayoutApproval, holdPlot, refreshGuidelineValue, refreshRoadWidth, updatePlotPrice, upsertDdItem } from '@/lib/actions-wealth';
+import { landLensFromEnv, landLensPaidEnabled } from '@/lib/integrations/landlens';
+import { propertyRegisterFromEnv } from '@/lib/integrations/property-register';
 import { ddScorecard, type DdScorecard } from '@/lib/wealth/matching-engine';
 import type { DdItemRow, PlotRow, ProjectRow } from '@/lib/wealth/types';
 import { cr } from '@/lib/wealth/wealth-engine';
@@ -138,6 +139,8 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
   const ddByKey = new Map(dd.map((d) => [d.item_key, d]));
   const canWrite = hasPermission(staff.role, 'clients:write');
   const landLensConfigured = landLensFromEnv() !== null;
+  const landLensPaid = landLensPaidEnabled();
+  const registerConfigured = propertyRegisterFromEnv() !== null;
 
   /* ---------------- Price intelligence ---------------- */
   const price = num(project.price_per_sqft);
@@ -389,6 +392,11 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
           />
           {canWrite ? (
             <div className="flex flex-wrap items-center gap-2 md:col-span-2">
+              <ActionForm action={checkLandRecords} resetOnSuccess={false}>
+                <input type="hidden" name="projectId" value={project.id} />
+                <button type="submit" className="btn btn-sm" disabled={!registerConfigured} title={registerConfigured ? 'Patta, chitta, land class, court cases, charges, notices, RERA and approval from the India Property Register (INR 0.40 per lookup)' : 'Set INDIA_PROPERTY_API_KEY on the server to enable'}>Check land records</button>
+              </ActionForm>
+              {landLensPaid ? (<>
               <ActionForm action={checkLayoutApproval} resetOnSuccess={false}>
                 <input type="hidden" name="projectId" value={project.id} />
                 <button type="submit" className="btn btn-sm" disabled={!landLensConfigured} title={landLensConfigured ? 'Look up the DTCP / CMDA approval in LandLens (1 credit)' : 'Set LANDLENS_API_KEY to enable'}>Check approval (LandLens)</button>
@@ -397,7 +405,8 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
                 <input type="hidden" name="projectId" value={project.id} />
                 <button type="submit" className="btn btn-sm" disabled={!landLensConfigured} title={landLensConfigured ? 'Fetch recorded road widths from LandLens (2 credits; needs coordinates)' : 'Set LANDLENS_API_KEY to enable'}>Fetch road width (LandLens)</button>
               </ActionForm>
-              <span className="text-[11px] text-ink-500">Results go to due diligence as pending review.</span>
+              </>) : null}
+              <span className="text-[11px] text-ink-500">{registerConfigured ? 'Results go to due diligence as pending review. Stored copies, not proof of title; EC still comes from TNREGINET.' : 'Land records are not connected yet.'}</span>
             </div>
           ) : null}
           <div className="space-y-3">

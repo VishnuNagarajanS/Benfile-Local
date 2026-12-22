@@ -157,6 +157,9 @@ export function landLensFromEnv(env: Record<string, string | undefined> = proces
   return apiKey ? { apiKey, baseUrl: env.LANDLENS_BASE_URL?.trim() || undefined } : null;
 }
 
+/** Road width and approval lookups cost credits (about INR 100 each); off unless LANDLENS_PAID_LOOKUPS=true. Guideline value is free. */
+export const landLensPaidEnabled = (env: Record<string, string | undefined> = process.env) => landLensFromEnv(env) !== null && env.LANDLENS_PAID_LOOKUPS?.trim().toLowerCase() === 'true';
+
 export interface ApprovalResult {
   /** True / false when the provider states it; null when the response does not say. */
   approved: boolean | null;
